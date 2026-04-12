@@ -50,7 +50,26 @@ app.include_router(ws_router)
 
 @app.get("/health")
 def health_check():
-    return {"status": "healthy"}
+    return {"status": "ok"}
+
+
+@app.get("/ready")
+def readiness_check():
+    """Check if backend is ready to serve requests."""
+    try:
+        conn = get_db_connection()
+        conn.execute("SELECT 1")
+        conn.close()
+        from fastapi.responses import JSONResponse
+
+        return JSONResponse(content={"ready": True})
+    except Exception as e:
+        from fastapi.responses import JSONResponse
+
+        return JSONResponse(
+            status_code=503,
+            content={"ready": False, "error": "database not available"},
+        )
 
 
 @app.get("/api/v1/results/{path:path}")
