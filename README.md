@@ -7,13 +7,14 @@ DINOv2-based image segmenter using spectral clustering and PDE-based label propa
 ## Table of Contents
 
 - [Overview](#overview)
-- [How It Works](#how-it-works)
+- [How it works](#how-it-works)
 - [Installation](#installation)
 - [Usage](#usage)
-- [Configuration Reference](#configuration-reference)
-- [API Reference](#api-reference)
+- [Configuration reference](#configuration-reference)
+- [API reference](#api-reference)
 - [Development](#development)
 - [Known limitations](#known-limitations)
+- [Licensing notice](#model-licensing-notice)
 
 ---
 
@@ -457,3 +458,17 @@ DINOv2 may struggle to distinguish individual objects in crowded scenes which un
 ### Not a substitute for supervised models on specific domains
 
 Segprob is a general-purpose tool. On domains where labeled data exists and consistent performance is required - medical imaging, satellite imagery, industrial inspection, a fine-tuned supervised model will outperform it reliably. This tool is most useful when labeled data is unavailable, the domain is general, or you need a fast exploratory look at what's in an image.
+
+
+## Model Licensing Notice
+
+This project dynamically downloads pretrained DINOv2 weights at runtime.
+These weights are licensed under CC-BY-NC 4.0 (non-commercial).
+
+⚠️ Important:
+- The repository itself is MIT licensed.
+- However, using DINOv2 weights restricts usage to NON-COMMERCIAL purposes.
+
+If you intend to use this project commercially:
+- Do not use DINOv2 weights.
+- Replace them with a permissive alternative.
