@@ -180,7 +180,7 @@ class SpectralClusterer:
         centroid_sim.fill_diagonal_(-1.0)
         nearest_sim = centroid_sim.max(dim=1).values
 
-        # --- THE COLLISION HEURISTIC ---
+        # The collision heuristic
         # If any two semantic centroids are highly similar, this K has over-split
         # a single coherent object. Reject this K immediately by returning 0.0.
         collision_thresh = getattr(self.config, "centroid_collision_threshold", 0.85)

@@ -59,7 +59,7 @@ class ProbabilisticSegmenter:
             "after PDE: label_map unique=%s", torch.unique(label_map_t).tolist()
         )
 
-        # 1. Smooth boundaries first — removes phantom boundary noise before
+        # 1. Smooth boundaries first: removes phantom boundary noise before
         # wavefront contraction reads the label map topology.
         label_map_t = self._smooth_boundaries(label_map_t)
 
@@ -99,28 +99,23 @@ class ProbabilisticSegmenter:
         metrics = self._extract_metrics(label_map_np, patches, image)
         return label_map_np, metrics
 
-    # Wavefront boundary contraction
     def _refine_boundaries_wavefront(
         self,
         label_map: np.ndarray,
         image: np.ndarray,
     ) -> np.ndarray:
+        """
+        Wavefront boundary contraction
+        """
         max_iters = getattr(self.config, "wave_max_iters", 20)
         entry_threshold = getattr(self.config, "wave_entry_threshold", 2.0)
         min_core_pixels = getattr(self.config, "wave_min_core_pixels", 50)
         min_segment_pixels = getattr(self.config, "wave_min_segment_pixels", 100)
         erosion_radius = getattr(self.config, "wave_erosion_radius", 8)
-
-        # Lowered threshold because we are now capturing true geometric compactness
         compactness_threshold = getattr(self.config, "wave_compactness_threshold", 0.08)
-
-        # SDF Elastic Smoothing Parameters
-        # 17 pixels is wide enough to iron out caves, small enough to protect limbs.
         sdf_radius = getattr(self.config, "wave_sdf_smooth_radius", 60)
         sdf_radius = (sdf_radius // 2) * 2 + 1
-        # 0.6 = 60% smooth curvature, 40% spring-anchored to original geometry
         elastic_alpha = getattr(self.config, "wave_elastic_alpha", 0.6)
-
         edge_protection = getattr(self.config, "wave_edge_protection", 8.0)
 
         h, w = label_map.shape
@@ -149,17 +144,15 @@ class ProbabilisticSegmenter:
             if int(original_seg_mask.sum()) < min_segment_pixels:
                 continue
 
-            # ----------------------------------------------------------------
-            # 1. SHAPE ANALYSIS: Coastline-Immune Compactness Gate
-            # ----------------------------------------------------------------
+            # 1. Shape analysis: coastline-immune compactness gate
             contours, _ = cv2.findContours(
                 original_seg_mask, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE
             )
             if not contours:
                 continue
 
-            # We apply approxPolyDP to straighten the pixel staircases before measuring.
-            # This yields the true geometric perimeter, saving the statue from the gate!
+            # Apply approximate PolyDP to straighten the pixel staircases before measuring.
+            # This yields the true geometric perimeter.
             approx_contours = [cv2.approxPolyDP(c, 1.5, True) for c in contours]
 
             area = original_seg_mask.sum()
@@ -169,9 +162,7 @@ class ProbabilisticSegmenter:
             if compactness < compactness_threshold:
                 continue
 
-            # ----------------------------------------------------------------
-            # 2. DYNAMIC CORE EXTRACTION
-            # ----------------------------------------------------------------
+            # 2. Dynamic core extraction
             core_mask = cv2.erode(original_seg_mask, core_se, iterations=1)
             if (
                 int(core_mask.sum()) < min_core_pixels
@@ -182,9 +173,7 @@ class ProbabilisticSegmenter:
             if int(core_mask.sum()) < min_core_pixels:
                 continue
 
-            # ----------------------------------------------------------------
-            # 3. GAUSSIAN MIXTURE PALETTE
-            # ----------------------------------------------------------------
+            # 3. Gaussian mixture palette
             core_pixels = img_lab[core_mask == 1]
             if len(core_pixels) > 1500:
                 core_pixels = core_pixels[
@@ -209,9 +198,7 @@ class ProbabilisticSegmenter:
                         else np.array([1e-4] * 3)
                     )
 
-            # ----------------------------------------------------------------
-            # 4. ACTIVE CONTOUR WAVEFRONT
-            # ----------------------------------------------------------------
+            # 4. Active contour wavefront
             for _iteration in range(max_iters):
                 current_mask = (refined_map == k).astype(np.uint8)
                 if int(current_mask.sum()) == 0:
@@ -255,9 +242,7 @@ class ProbabilisticSegmenter:
                         vals, counts = np.unique(others, return_counts=True)
                         refined_map[ry, rx] = vals[np.argmax(counts)]
 
-            # ----------------------------------------------------------------
-            # 5. ELASTIC LEVEL SET SMOOTHING (Signed Distance Field Flow)
-            # ----------------------------------------------------------------
+            # 5. Elastic level set smoothing (Signed Distance Field Flow)
             final_mask = (refined_map == k).astype(np.uint8)
 
             # dist_in: Positive distances inside the object
@@ -268,17 +253,17 @@ class ProbabilisticSegmenter:
             # SDF: 0 at boundary, positive inside, negative outside
             sdf = dist_in - dist_out
 
-            # Curvature flow: Smooth the continuous distance gradient
+            # Curvature flow: smooth the continuous distance gradient
             smoothed_sdf = cv2.GaussianBlur(sdf, (sdf_radius, sdf_radius), 0)
 
-            # ELASTIC ANCHORING: Blend the smoothed field with the original.
-            # This perfectly executes your idea of "approximate between past and present geometry"
+            # Elastic anchoring: blend the smoothed field with the original.
+            # "approximate between past and present geometry"
             blended_sdf = (1.0 - elastic_alpha) * sdf + elastic_alpha * smoothed_sdf
 
             # Extract the new sub-pixel zero-crossing as the final discrete mask
             smoothed_mask = (blended_sdf > 0).astype(np.uint8)
 
-            # --- Reconciliation via Stochastic Voronoi Fill ---
+            # Reconciliation via Stochastic Voronoi Fill
             gained = (smoothed_mask == 1) & (final_mask == 0)
             refined_map[gained] = k
 
@@ -299,12 +284,7 @@ class ProbabilisticSegmenter:
 
         return refined_map.astype(np.int32)
 
-    # ------------------------------------------------------------------
-    # Unchanged pipeline methods
-    # ------------------------------------------------------------------
-
     def _extract_safe_cores_torch(self, label_map: Tensor) -> Tensor:
-        h, w = label_map.shape
         K_max = int(label_map.max().item()) + 1
 
         patch_size = getattr(self.config, "patch_size", 14)

@@ -1,19 +1,20 @@
 # Segprob
 
-DINOv2-based image segmenter using spectral clustering and PDE-based label propagation. No training data required.
+DINOv2-based image segmentation using spectral clustering and PDE-based label propagation.
 
 ![user interface](docs/assets/img1.png)
 
 ## Table of Contents
 
 - [Overview](#overview)
-- [How It Works](#how-it-works)
+- [How it works](#how-it-works)
 - [Installation](#installation)
 - [Usage](#usage)
-- [Configuration Reference](#configuration-reference)
-- [API Reference](#api-reference)
+- [Configuration reference](#configuration-reference)
+- [API reference](#api-reference)
 - [Development](#development)
 - [Known limitations](#known-limitations)
+- [Licensing notice](#model-licensing-notice)
 
 ---
 
@@ -154,7 +155,7 @@ If segmentation results using default settings aren't good, a reasonable diagnos
 
 1. **Check the PCA view first.** If features look clean there, the problem is in clustering or post-processing. If PCA looks noisy or objects bleed together, check `dino_max_dim` - the image may be too small.
 
-2. **Look at K.** The title bar shows `K=N`. If K is much higher than the number of distinct objects in the image, the eigengap heuristic is over-splitting. Tighten `wormhole_threshold` slightly (e.g. 0.70) to create stronger graph disconnections. If K is too low and objects are being collapsed together, lower it (e.g. 0.60).
+2. **Look at K.** The title bar shows `K=N`. If K is much higher than the number of distinct objects in the image, the eigengap heuristic is over-splitting. Tighten `wormhole_threshold` slightly (e.g. 0.5 - 0.65) to create stronger graph disconnections. If K is too low and objects are being collapsed together, lower it (e.g. 0.7).
 
 3. **If the right objects are found but boundaries are ragged,** the PDE refinement is the culprit. Try increasing `pde_rgb_weight` to make color edges stronger, or increasing `gf_radius` for smoother boundaries.
 
@@ -457,3 +458,17 @@ DINOv2 may struggle to distinguish individual objects in crowded scenes which un
 ### Not a substitute for supervised models on specific domains
 
 Segprob is a general-purpose tool. On domains where labeled data exists and consistent performance is required - medical imaging, satellite imagery, industrial inspection, a fine-tuned supervised model will outperform it reliably. This tool is most useful when labeled data is unavailable, the domain is general, or you need a fast exploratory look at what's in an image.
+
+
+## Model Licensing Notice
+
+This project dynamically downloads pretrained DINOv2 weights at runtime.
+These weights are licensed under CC-BY-NC 4.0 (non-commercial).
+
+⚠️ Important:
+- The repository itself is MIT licensed.
+- However, using DINOv2 weights restricts usage to NON-COMMERCIAL purposes.
+
+If you intend to use this project commercially:
+- Do not use DINOv2 weights.
+- Replace them with a permissive alternative.

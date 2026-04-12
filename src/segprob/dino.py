@@ -1,8 +1,17 @@
+import logging
+
 import numpy as np
 import torch
 import torchvision.transforms as T
 from torch import Tensor
 from typing import List
+
+logger = logging.getLogger(__name__)
+
+logger.warning(
+    "[WARNING] DINOv2 weights are licensed under CC-BY-NC (non-commercial). "
+    "Ensure compliance before use."
+)
 
 
 class AttentionCapture:
