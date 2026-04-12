@@ -1,0 +1,1161 @@
+<template>
+<div
+  ref="containerRef"
+  :class="containerClass"
+  class="flex-1 relative overflow-hidden"
+  :style="containerStyle"
+  @mousedown="handleContainerMouseDown"
+  @mouseup="handleContainerMouseUp"
+  @mouseleave="handleContainerMouseLeave"
+>
+    <v-stage
+      ref="stageRef"
+      :config="stageConfig"
+      @wheel="handleWheel"
+      @mousedown="handleStageMouseDown"
+      @mousemove="handleStageMouseMove"
+      @mouseup="handleStageMouseUp"
+        @contextmenu="(e: any) => e.evt?.preventDefault?.()"
+    >
+      <v-layer ref="baseLayer">
+        <v-image
+          ref="baseImageRef"
+          v-if="baseImageEl"
+          :config="baseImageConfig"
+        />
+      </v-layer>
+
+      <v-layer ref="maskLayer">
+        <v-image
+          v-if="maskCanvasEl"
+          :config="maskImageConfig"
+        />
+      </v-layer>
+
+      <v-layer ref="bboxLayer">
+        <v-image
+          v-if="bboxCanvasEl"
+          :config="bboxImageConfig"
+        />
+      </v-layer>
+
+      <v-layer ref="highlightLayer">
+        <v-image
+          v-if="highlightCanvasEl"
+          :config="highlightImageConfig"
+        />
+      </v-layer>
+
+      <v-layer ref="brushCursorLayer">
+        <v-circle
+          v-if="showBrushCursor && brushShape === 'circle'"
+          :config="brushCursorConfig"
+        />
+        <v-rect
+          v-if="showBrushCursor && brushShape === 'square'"
+          :config="squareCursorConfig"
+        />
+      </v-layer>
+    </v-stage>
+
+    <div v-if="!selectedImage" class="absolute inset-0 flex items-center justify-center text-gray-400 pointer-events-none">
+      Select an image to view
+    </div>
+
+    <div class="absolute top-2 right-2 flex gap-1 z-10">
+      <button
+        @click="zoomIn"
+        class="w-8 h-8 flex items-center justify-center bg-white/80 hover:bg-white rounded shadow transition-colors"
+        title="Zoom in"
+      >
+        <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M12 4v16m8-8H4" />
+        </svg>
+      </button>
+      <button
+        @click="zoomOut"
+        class="w-8 h-8 flex items-center justify-center bg-white/80 hover:bg-white rounded shadow transition-colors"
+        title="Zoom out"
+      >
+        <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M5 12h14" />
+        </svg>
+      </button>
+      <button
+        @click="resetZoom"
+        class="w-8 h-8 flex items-center justify-center bg-white/80 hover:bg-white rounded shadow transition-colors"
+        title="Reset zoom"
+      >
+        <svg xmlns="http://www.w3.org/2000/svg" class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M4 8V4m0 0h4M4 4l5 5m11-1V4m0 0h-4m4 0l-5 5M4 16v4m0 0h4m-4 0l5-5m11 5l-5-5m5 5v-4m0 4h-4" />
+        </svg>
+      </button>
+    </div>
+
+    <div
+      v-if="isSegmenting || isAnalyzing"
+      class="absolute inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50"
+    >
+      <svg class="animate-spin h-12 w-12 text-white" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+        <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+        <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+      </svg>
+    </div>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
+import { storeToRefs } from 'pinia'
+import { useProjectStore } from '@/stores/project'
+import { colorizeMask, findSegmentBoundary, findAllSegmentBBoxes, turboColor } from '@/utils/maskUtils'
+
+const store = useProjectStore()
+const {
+  selectedImage, selectedImageId, viewMode, availableViewModes, isSegmenting, isAnalyzing,
+  showSegmentIds, showSimilarityScores, showBboxes, bboxThreshold,
+  activeTool, selectedSegmentId,
+  brushSize, brushShape, maskData, maskWidth, maskHeight, numSegments,
+} = storeToRefs(store)
+
+const containerRef = ref<HTMLDivElement | null>(null)
+const stageRef = ref<any>(null)
+
+const previousViewMode = ref<ViewMode | null>(null)
+const isPreviewActive = ref(false)
+
+const containerWidth = ref(0)
+const containerHeight = ref(0)
+const imageWidth = ref(0)
+const imageHeight = ref(0)
+
+const baseImageEl = ref<HTMLImageElement | null>(null)
+const maskCanvasEl = ref<HTMLCanvasElement | null>(null)
+const maskColorCtx = ref<CanvasRenderingContext2D | null>(null)
+const maskVersion = ref(0)
+
+const fitScale = ref(1)
+const stageScale = ref(1)
+const stageX = ref(0)
+const stageY = ref(0)
+
+const isPanning = ref(false)
+const panStartX = ref(0)
+const panStartY = ref(0)
+const panStartStageX = ref(0)
+const panStartStageY = ref(0)
+
+const isBrushDrawing = ref(false)
+const brushLastX = ref(0)
+const brushLastY = ref(0)
+
+const brushMouseX = ref(-1)
+const brushMouseY = ref(-1)
+
+const highlightCanvasEl = ref<HTMLCanvasElement | null>(null)
+const highlightCtx = ref<CanvasRenderingContext2D | null>(null)
+
+const bboxCanvasEl = ref<HTMLCanvasElement | null>(null)
+const bboxVersion = ref(0)
+
+const maskLayer = ref<any>(null)
+
+const segmentationResult = ref<any>(null)
+const analysisResult = ref<any>(null)
+const loadSegmentationRequestId = ref(0)
+let resizeObserver: ResizeObserver | null = null
+
+const stageConfig = computed(() => ({
+  width: containerWidth.value,
+  height: containerHeight.value,
+  scaleX: stageScale.value,
+  scaleY: stageScale.value,
+  x: stageX.value,
+  y: stageY.value,
+}))
+
+const baseImageConfig = computed(() => ({
+  image: baseImageEl.value,
+  x: 0,
+  y: 0,
+  width: imageWidth.value,
+  height: imageHeight.value,
+}))
+
+const maskImageConfig = computed(() => {
+  maskVersion.value
+  return {
+    image: maskCanvasEl.value,
+    x: 0,
+    y: 0,
+    width: maskWidth.value || imageWidth.value,
+    height: maskHeight.value || imageHeight.value,
+    opacity: viewMode.value !== 'original' ? 0.5 : 0,
+  }
+})
+
+const showBrushCursor = computed(() =>
+  activeTool.value === 'brush' && brushMouseX.value >= 0 && brushMouseY.value >= 0
+)
+
+const containerClass = computed(() => {
+  switch (activeTool.value) {
+  case 'pipette':
+    return 'cursor-crosshair'
+  case 'brush':
+    return 'cursor-none'
+  case 'merge':
+    return 'cursor-pointer'
+  default:
+    return ''
+  }
+})
+
+const containerStyle = {
+  backgroundColor: '#f7f7f7',
+  backgroundImage: 'radial-gradient(circle, #ddd 1px, transparent 1px)',
+  backgroundSize: '20px 20px',
+}
+
+const brushCursorConfig = computed(() => {
+  const scale = stageScale.value || 1
+  const radius = brushSize.value / 2 / scale
+  return {
+    x: brushMouseX.value,
+    y: brushMouseY.value,
+    radius,
+    stroke: 'white',
+    strokeWidth: 1.5 / scale,
+    dash: [4 / scale, 4 / scale],
+    listening: false,
+  }
+})
+
+const squareCursorConfig = computed(() => {
+  const scale = stageScale.value || 1
+  const size = brushSize.value / scale
+  return {
+    x: brushMouseX.value - size / 2,
+    y: brushMouseY.value - size / 2,
+    width: size,
+    height: size,
+    stroke: 'white',
+    strokeWidth: 1.5 / scale,
+    dash: [4 / scale, 4 / scale],
+    fill: 'transparent',
+    listening: false,
+  }
+})
+
+const highlightImageConfig = computed(() => ({
+  image: highlightCanvasEl.value,
+  x: 0,
+  y: 0,
+  width: maskWidth.value || imageWidth.value,
+  height: maskHeight.value || imageHeight.value,
+  listening: false,
+}))
+
+const bboxImageConfig = computed(() => {
+  bboxVersion.value
+  return {
+    image: bboxCanvasEl.value,
+    x: 0,
+    y: 0,
+    width: maskWidth.value || imageWidth.value,
+    height: maskHeight.value || imageHeight.value,
+    listening: false,
+  }
+})
+
+function getStage() {
+  return stageRef.value?.getNode()
+}
+
+function stageToImagePos(stageXPos: number, stageYPos: number): { x: number; y: number } | null {
+  const stage = getStage()
+  if (!stage) return null
+  const scale = stage.scaleX()
+  return {
+    x: (stageXPos - stage.x()) / scale,
+    y: (stageYPos - stage.y()) / scale,
+  }
+}
+
+function getImagePixel(stageXPos: number, stageYPos: number): { x: number; y: number } | null {
+  const pos = stageToImagePos(stageXPos, stageYPos)
+  if (!pos) return null
+  return { x: Math.floor(pos.x), y: Math.floor(pos.y) }
+}
+
+function getSegmentIdAtPixel(imageX: number, imageY: number): number {
+  if (!maskData.value || imageX < 0 || imageY < 0 || imageX >= maskWidth.value || imageY >= maskHeight.value) return 0
+  return maskData.value[imageY * maskWidth.value + imageX]
+}
+
+function updateHighlight(segmentId: number) {
+    if (!maskData.value || segmentId === 0) {
+      highlightCanvasEl.value = null
+      highlightCtx.value = null
+      return
+    }
+  const boundary = findSegmentBoundary(maskData.value, maskWidth.value, maskHeight.value, segmentId)
+  if (boundary.length === 0) {
+    highlightCanvasEl.value = null
+    highlightCtx.value = null
+    return
+  }
+  const canvas = document.createElement('canvas')
+  canvas.width = maskWidth.value
+  canvas.height = maskHeight.value
+  const ctx = canvas.getContext('2d')!
+  ctx.fillStyle = 'rgba(255, 215, 0, 0.8)'
+  for (const pt of boundary) {
+    ctx.fillRect(pt.x - 1, pt.y - 1, 3, 3)
+  }
+  highlightCanvasEl.value = canvas
+  highlightCtx.value = ctx
+}
+
+function updateBboxes() {
+  if (!showBboxes.value || !maskData.value || !maskWidth.value || !maskHeight.value) {
+    bboxCanvasEl.value = null
+    return
+  }
+  const threshold = bboxThreshold.value
+  if (threshold >= 0 && numSegments.value > threshold) {
+    bboxCanvasEl.value = null
+    return
+  }
+
+  const canvas = document.createElement('canvas')
+  canvas.width = maskWidth.value
+  canvas.height = maskHeight.value
+  const ctx = canvas.getContext('2d')!
+  ctx.clearRect(0, 0, canvas.width, canvas.height)
+
+  const scale = stageScale.value || 1
+  const outlineWidth = Math.max(2, Math.round(4 / scale))
+  const strokeWidth = Math.max(1, Math.round(2 / scale))
+  const fontSize = Math.max(10, Math.round(Math.min(maskWidth.value, maskHeight.value) / 40))
+
+  for (let segId = 1; segId < numSegments.value; segId++) {
+    const bboxes = findAllSegmentBBoxes(maskData.value, maskWidth.value, maskHeight.value, segId)
+    if (bboxes.length === 0) continue
+
+    const [r, g, b] = turboColor(segId, numSegments.value)
+    const colorStr = `rgb(${r},${g},${b})`
+
+    for (const bbox of bboxes) {
+      ctx.strokeStyle = `rgba(0,0,0,0.4)`
+      ctx.lineWidth = outlineWidth
+      ctx.strokeRect(bbox.minX - 2, bbox.minY - 2, bbox.maxX - bbox.minX + 5, bbox.maxY - bbox.minY + 5)
+
+      ctx.strokeStyle = colorStr
+      ctx.lineWidth = strokeWidth
+      ctx.strokeRect(bbox.minX, bbox.minY, bbox.maxX - bbox.minX + 1, bbox.maxY - bbox.minY + 1)
+
+      const label = String(segId)
+      ctx.font = `bold ${fontSize}px sans-serif`
+      const textMetrics = ctx.measureText(label)
+      const textW = textMetrics.width
+      const textH = fontSize + 4
+      const lx = bbox.minX + 3
+      const ly = bbox.minY + 3
+
+      ctx.fillStyle = 'rgba(0,0,0,0.7)'
+      ctx.fillRect(lx - 2, ly - 2, textW + 4, textH)
+      ctx.fillStyle = '#ffffff'
+      ctx.fillText(label, lx, ly + fontSize - 2)
+    }
+  }
+
+  bboxCanvasEl.value = canvas
+  bboxVersion.value++
+}
+
+function fullRecolorize() {
+  if (!maskData.value || !maskColorCtx.value) return
+  // DEBUG
+  const uniqueVals = new Set(maskData.value)
+  console.debug(`[DEBUG fullRecolorize] numSegments=${numSegments.value}, maskData.length=${maskData.value.length}, unique_values=[${[...uniqueVals].sort((a,b)=>a-b).join(', ')}]`)
+  const imageData = colorizeMask(maskData.value, maskWidth.value, maskHeight.value, numSegments.value)
+  maskColorCtx.value.putImageData(imageData, 0, 0)
+  maskVersion.value++
+  const layer = maskLayer.value?.getNode()
+  layer?.batchDraw()
+}
+
+function partialRecolorize(minX: number, maxX: number, minY: number, maxY: number) {
+  if (!maskData.value || !maskColorCtx.value) return
+  const clampedMinX = Math.max(0, minX)
+  const clampedMaxX = Math.min(maskWidth.value - 1, maxX)
+  const clampedMinY = Math.max(0, minY)
+  const clampedMaxY = Math.min(maskHeight.value - 1, maxY)
+  const w = clampedMaxX - clampedMinX + 1
+  const h = clampedMaxY - clampedMinY + 1
+  if (w <= 0 || h <= 0) return
+  const regionImageData = maskColorCtx.value.createImageData(w, h)
+  const data = regionImageData.data
+  for (let y = clampedMinY; y <= clampedMaxY; y++) {
+    for (let x = clampedMinX; x <= clampedMaxX; x++) {
+      const segId = maskData.value[y * maskWidth.value + x]
+      const idx = ((y - clampedMinY) * w + (x - clampedMinX)) * 4
+      const normIdx = Math.floor((segId / Math.max(numSegments.value - 1, 1)) * 255)
+      const ci = Math.max(0, Math.min(255, normIdx)) * 3
+      data[idx] = Math.round(TURBO_LUT[ci] * 255)
+      data[idx + 1] = Math.round(TURBO_LUT[ci + 1] * 255)
+      data[idx + 2] = Math.round(TURBO_LUT[ci + 2] * 255)
+      data[idx + 3] = 255
+    }
+  }
+  maskColorCtx.value.putImageData(regionImageData, clampedMinX, clampedMinY)
+  maskVersion.value++
+  const layer = maskLayer.value?.getNode()
+  layer?.batchDraw()
+}
+
+const TURBO_LUT = new Float32Array([
+0.189950, 0.071760, 0.232170, 0.194830, 0.083390, 0.261490, 0.199560, 0.094980, 0.290240,
+0.204150, 0.106520, 0.318440, 0.208600, 0.118020, 0.346070, 0.212910, 0.129470, 0.373140,
+0.217080, 0.140870, 0.399640, 0.221110, 0.152230, 0.425580, 0.225000, 0.163540, 0.450960,
+0.228750, 0.174810, 0.475780, 0.232360, 0.186030, 0.500040, 0.235820, 0.197200, 0.523730,
+0.239150, 0.208330, 0.546860, 0.242340, 0.219410, 0.569420, 0.245390, 0.230440, 0.591420,
+0.248300, 0.241430, 0.612860, 0.251070, 0.252370, 0.633740, 0.253690, 0.263270, 0.654060,
+0.256180, 0.274120, 0.673810, 0.258530, 0.284920, 0.693000, 0.260740, 0.295680, 0.711620,
+0.262800, 0.306390, 0.729680, 0.264730, 0.317060, 0.747180, 0.266520, 0.327680, 0.764120,
+0.268160, 0.338250, 0.780500, 0.269670, 0.348780, 0.796310, 0.271030, 0.359260, 0.811560,
+0.272260, 0.369700, 0.826240, 0.273340, 0.380080, 0.840370, 0.274290, 0.390430, 0.853930,
+0.275090, 0.400720, 0.866920, 0.275760, 0.410970, 0.879360, 0.276280, 0.421180, 0.891230,
+0.276670, 0.431340, 0.902540, 0.276910, 0.441450, 0.913280, 0.277010, 0.451520, 0.923470,
+0.276980, 0.461530, 0.933090, 0.276800, 0.471510, 0.942140, 0.276480, 0.481440, 0.950640,
+0.276030, 0.491320, 0.958570, 0.275430, 0.501150, 0.965940, 0.274690, 0.510940, 0.972750,
+0.273810, 0.520690, 0.978990, 0.272730, 0.530400, 0.984610, 0.271060, 0.540150, 0.989300,
+0.268780, 0.549950, 0.993030, 0.265920, 0.559790, 0.995830, 0.262520, 0.569670, 0.997730,
+0.258620, 0.579580, 0.998760, 0.254250, 0.589500, 0.998960, 0.249460, 0.599430, 0.998350,
+0.244270, 0.609370, 0.996970, 0.238740, 0.619310, 0.994850, 0.232880, 0.629230, 0.992020,
+0.226760, 0.639130, 0.988510, 0.220390, 0.649010, 0.984360, 0.213820, 0.658860, 0.979590,
+0.207080, 0.668660, 0.974230, 0.200210, 0.678420, 0.968330, 0.193260, 0.688120, 0.961900,
+0.186250, 0.697750, 0.954980, 0.179230, 0.707320, 0.947610, 0.172230, 0.716800, 0.939810,
+0.165290, 0.726200, 0.931610, 0.158440, 0.735510, 0.923050, 0.151730, 0.744720, 0.914160,
+0.145190, 0.753810, 0.904960, 0.138860, 0.762790, 0.895500, 0.132780, 0.771650, 0.885800,
+0.126980, 0.780370, 0.875900, 0.121510, 0.788960, 0.865810, 0.116390, 0.797400, 0.855590,
+0.111670, 0.805690, 0.845250, 0.107380, 0.813810, 0.834840, 0.103570, 0.821770, 0.824370,
+0.100260, 0.829550, 0.813890, 0.097500, 0.837140, 0.803420, 0.095320, 0.844550, 0.792990,
+0.093770, 0.851750, 0.782640, 0.092870, 0.858750, 0.772400, 0.092670, 0.865540, 0.762300,
+0.093200, 0.872110, 0.752370, 0.094510, 0.878440, 0.742650, 0.096620, 0.884540, 0.733160,
+0.099580, 0.890400, 0.723930, 0.103420, 0.896000, 0.715000, 0.108150, 0.901420, 0.705990,
+0.113740, 0.906730, 0.696510, 0.120140, 0.911930, 0.686600, 0.127330, 0.917010, 0.676270,
+0.135260, 0.921970, 0.665560, 0.143910, 0.926800, 0.654480, 0.153230, 0.931510, 0.643080,
+0.163190, 0.936090, 0.631370, 0.173770, 0.940530, 0.619380, 0.184910, 0.944840, 0.607130,
+0.196590, 0.949010, 0.594660, 0.208770, 0.953040, 0.581990, 0.221420, 0.956920, 0.569140,
+0.234490, 0.960650, 0.556140, 0.247970, 0.964230, 0.543030, 0.261800, 0.967650, 0.529810,
+0.275970, 0.970920, 0.516530, 0.290420, 0.974030, 0.503210, 0.305130, 0.976970, 0.489870,
+0.320060, 0.979740, 0.476540, 0.335170, 0.982340, 0.463250, 0.350430, 0.984770, 0.450020,
+0.365810, 0.987020, 0.436880, 0.381270, 0.989090, 0.423860, 0.396780, 0.990980, 0.410980,
+0.412290, 0.992680, 0.398260, 0.427780, 0.994190, 0.385750, 0.443210, 0.995510, 0.373450,
+0.458540, 0.996630, 0.361400, 0.473750, 0.997550, 0.349630, 0.488790, 0.998280, 0.338160,
+0.503620, 0.998790, 0.327010, 0.518220, 0.999100, 0.316220, 0.532550, 0.999190, 0.305810,
+0.546580, 0.999070, 0.295810, 0.560260, 0.998730, 0.286230, 0.573570, 0.998170, 0.277120,
+0.586460, 0.997390, 0.268490, 0.598910, 0.996380, 0.260380, 0.610880, 0.995140, 0.252800,
+0.622330, 0.993660, 0.245790, 0.633230, 0.991950, 0.239370, 0.643620, 0.989990, 0.233560,
+0.653940, 0.987750, 0.228350, 0.664280, 0.985240, 0.223700, 0.674620, 0.982460, 0.219600,
+0.684940, 0.979410, 0.216020, 0.695250, 0.976100, 0.212940, 0.705530, 0.972550, 0.210320,
+0.715770, 0.968750, 0.208150, 0.725960, 0.964700, 0.206400, 0.736100, 0.960430, 0.205040,
+0.746170, 0.955930, 0.204060, 0.756170, 0.951210, 0.203430, 0.766080, 0.946270, 0.203110,
+0.775910, 0.941130, 0.203100, 0.785630, 0.935790, 0.203360, 0.795240, 0.930250, 0.203860,
+0.804730, 0.924520, 0.204590, 0.814100, 0.918610, 0.205520, 0.823330, 0.912530, 0.206630,
+0.832410, 0.906270, 0.207880, 0.841330, 0.899860, 0.209260, 0.850100, 0.893280, 0.210740,
+0.858680, 0.886550, 0.212300, 0.867090, 0.879680, 0.213910, 0.875300, 0.872670, 0.215550,
+0.883310, 0.865530, 0.217190, 0.891120, 0.858260, 0.218800, 0.898700, 0.850870, 0.220380,
+0.906050, 0.843370, 0.221880, 0.913170, 0.835760, 0.223280, 0.920040, 0.828060, 0.224560,
+0.926660, 0.820250, 0.225700, 0.933010, 0.812360, 0.226670, 0.939090, 0.804390, 0.227440,
+0.944890, 0.796340, 0.228000, 0.950390, 0.788230, 0.228310, 0.955600, 0.780050, 0.228360,
+0.960490, 0.771810, 0.228110, 0.965070, 0.763520, 0.227540, 0.969310, 0.755190, 0.226630,
+0.973230, 0.746820, 0.225360, 0.976790, 0.738420, 0.223690, 0.980000, 0.730000, 0.221610,
+0.982890, 0.721400, 0.219180, 0.985490, 0.712500, 0.216500, 0.987810, 0.703300, 0.213580,
+0.989860, 0.693820, 0.210430, 0.991630, 0.684080, 0.207060, 0.993140, 0.674080, 0.203480,
+0.994380, 0.663860, 0.199710, 0.995350, 0.653410, 0.195770, 0.996070, 0.642770, 0.191650,
+0.996540, 0.631930, 0.187380, 0.996750, 0.620930, 0.182970, 0.996720, 0.609770, 0.178420,
+0.996440, 0.598460, 0.173760, 0.995930, 0.587030, 0.168990, 0.995170, 0.575490, 0.164120,
+0.994190, 0.563860, 0.159180, 0.992970, 0.552140, 0.154170, 0.991530, 0.540360, 0.149100,
+0.989870, 0.528540, 0.143980, 0.987990, 0.516670, 0.138830, 0.985900, 0.504790, 0.133670,
+0.983600, 0.492910, 0.128490, 0.981080, 0.481040, 0.123320, 0.978370, 0.469200, 0.118170,
+0.975450, 0.457400, 0.113050, 0.972340, 0.445650, 0.107970, 0.969040, 0.433990, 0.102940,
+0.965550, 0.422410, 0.097980, 0.961870, 0.410930, 0.093100, 0.958010, 0.399580, 0.088310,
+0.953980, 0.388360, 0.083620, 0.949770, 0.377290, 0.079050, 0.945380, 0.366380, 0.074610,
+0.940840, 0.355660, 0.070310, 0.936120, 0.345130, 0.066160, 0.931250, 0.334820, 0.062180,
+0.926230, 0.324730, 0.058370, 0.921050, 0.314890, 0.054750, 0.915720, 0.305300, 0.051340,
+0.910240, 0.295990, 0.048140, 0.904630, 0.286960, 0.045160, 0.898880, 0.278240, 0.042430,
+0.892980, 0.269810, 0.039930, 0.886910, 0.261520, 0.037530, 0.880660, 0.253340, 0.035210,
+0.874220, 0.245260, 0.032970, 0.867600, 0.237300, 0.030820, 0.860790, 0.229450, 0.028750,
+0.853800, 0.221700, 0.026770, 0.846620, 0.214070, 0.024870, 0.839260, 0.206540, 0.023050,
+0.831720, 0.199120, 0.021310, 0.823990, 0.191820, 0.019660, 0.816080, 0.184620, 0.018090,
+0.807990, 0.177530, 0.016600, 0.799710, 0.170550, 0.015200, 0.791250, 0.163680, 0.013870,
+0.782600, 0.156930, 0.012640, 0.773770, 0.150280, 0.011480, 0.764760, 0.143740, 0.010410,
+0.755560, 0.137310, 0.009420, 0.746170, 0.130980, 0.008510, 0.736610, 0.124770, 0.007690,
+0.726860, 0.118670, 0.006950, 0.716920, 0.112680, 0.006290, 0.706800, 0.106800, 0.005710,
+0.696500, 0.101020, 0.005220, 0.686020, 0.095360, 0.004810, 0.675350, 0.089800, 0.004490,
+0.664490, 0.084360, 0.004240, 0.653450, 0.079020, 0.004080, 0.642230, 0.073800, 0.004010,
+0.630820, 0.068680, 0.004010, 0.619230, 0.063670, 0.004100, 0.607460, 0.058780, 0.004270,
+0.595500, 0.053990, 0.004530, 0.583360, 0.049310, 0.004860, 0.571030, 0.044740, 0.005290,
+0.558520, 0.040280, 0.005790, 0.545830, 0.035930, 0.006380, 0.532950, 0.031690, 0.007050,
+0.519890, 0.027560, 0.007800, 0.506640, 0.023540, 0.008630, 0.493210, 0.019630, 0.009550,
+0.479600, 0.015830, 0.010550,
+])
+
+function handleWheel(e: any) {
+  e.evt.preventDefault()
+  const stage = getStage()
+  if (!stage) return
+
+  const oldScale = stage.scaleX()
+  const pointer = stage.getPointerPosition()
+  if (!pointer) return
+
+  const mousePointTo = {
+    x: (pointer.x - stage.x()) / oldScale,
+    y: (pointer.y - stage.y()) / oldScale,
+  }
+
+  let direction = e.evt.deltaY > 0 ? 1 : -1
+  if (e.evt.ctrlKey) direction = -direction
+
+  const scaleBy = 1.1
+  const newScale = direction > 0 ? oldScale * scaleBy : oldScale / scaleBy
+  const clampedScale = Math.max(0.1, Math.min(5, newScale))
+
+  stage.scale({ x: clampedScale, y: clampedScale })
+  stage.position({
+    x: pointer.x - mousePointTo.x * clampedScale,
+    y: pointer.y - mousePointTo.y * clampedScale,
+  })
+
+  stageScale.value = clampedScale
+  stageX.value = stage.x()
+  stageY.value = stage.y()
+}
+
+function zoomIn() {
+  const stage = getStage()
+  if (!stage) return
+  const oldScale = stage.scaleX()
+  const newScale = Math.min(5, oldScale * 1.1)
+  const center = { x: containerWidth.value / 2, y: containerHeight.value / 2 }
+  const mousePointTo = {
+    x: (center.x - stage.x()) / oldScale,
+    y: (center.y - stage.y()) / oldScale,
+  }
+  stage.scale({ x: newScale, y: newScale })
+  stage.position({
+    x: center.x - mousePointTo.x * newScale,
+    y: center.y - mousePointTo.y * newScale,
+  })
+  stageScale.value = newScale
+  stageX.value = stage.x()
+  stageY.value = stage.y()
+}
+
+function zoomOut() {
+  const stage = getStage()
+  if (!stage) return
+  const oldScale = stage.scaleX()
+  const newScale = Math.max(0.1, oldScale / 1.1)
+  const center = { x: containerWidth.value / 2, y: containerHeight.value / 2 }
+  const mousePointTo = {
+    x: (center.x - stage.x()) / oldScale,
+    y: (center.y - stage.y()) / oldScale,
+  }
+  stage.scale({ x: newScale, y: newScale })
+  stage.position({
+    x: center.x - mousePointTo.x * newScale,
+    y: center.y - mousePointTo.y * newScale,
+  })
+  stageScale.value = newScale
+  stageX.value = stage.x()
+  stageY.value = stage.y()
+}
+
+function resetZoom() {
+  const stage = getStage()
+  if (!stage) return
+  stage.scale({ x: fitScale.value, y: fitScale.value })
+  const scaledW = imageWidth.value * fitScale.value
+  const scaledH = imageHeight.value * fitScale.value
+  stage.position({
+    x: (containerWidth.value - scaledW) / 2,
+    y: (containerHeight.value - scaledH) / 2,
+  })
+  stageScale.value = fitScale.value
+  stageX.value = stage.x()
+  stageY.value = stage.y()
+}
+
+function handleStageMouseDown(e: any) {
+  const stage = getStage()
+  if (!stage) return
+  const pos = stage.getPointerPosition()
+  if (!pos) return
+
+  const tool = activeTool.value
+
+  if (tool === 'none') {
+    if (e.evt.button === 0 && stageScale.value > fitScale.value) {
+      isPanning.value = true
+      panStartX.value = pos.x
+      panStartY.value = pos.y
+      panStartStageX.value = stage.x()
+      panStartStageY.value = stage.y()
+    }
+    return
+  }
+
+  if (tool === 'brush') {
+    const uniqueVals = maskData.value ? new Set(maskData.value) : new Set()
+    console.debug(`[DEBUG brush] click - maskData=${maskData.value ? 'loaded' : 'NULL'}, selectedSegmentId=${selectedSegmentId.value}, numSegments=${numSegments.value}, unique_in_mask=[${[...uniqueVals].sort((a,b)=>a-b).join(',')}], maskDimensions=${maskWidth.value}x${maskHeight.value}`)
+    if (!maskData.value || !selectedSegmentId.value) {
+      console.debug(`[DEBUG brush] BLOCKED: maskData=${!!maskData.value}, selectedSegmentId=${selectedSegmentId.value}`)
+      return
+    }
+    isBrushDrawing.value = true
+    const imgPos = getImagePixel(pos.x, pos.y)
+    if (!imgPos) return
+    store.pushUndoState()
+    brushLastX.value = imgPos.x
+    brushLastY.value = imgPos.y
+    const paintFn = brushShape.value === 'circle' ? paintCircle : paintSquare
+    const bbox = paintFn(maskData.value, maskWidth.value, maskHeight.value, imgPos.x, imgPos.y, brushSize.value / 2, selectedSegmentId.value)
+    partialRecolorize(bbox.minX, bbox.maxX, bbox.minY, bbox.maxY)
+    store.isDirty = true
+    updateHighlight(selectedSegmentId.value)
+    return
+  }
+
+  if (tool === 'pipette') {
+    if (!maskData.value) {
+      console.debug('[DEBUG pipette] BLOCKED: maskData is null')
+      return
+    }
+    const imgPos = getImagePixel(pos.x, pos.y)
+    if (!imgPos) {
+      console.debug('[DEBUG pipette] BLOCKED: imgPos is null (out of bounds?)', { stageX: pos.x, stageY: pos.y })
+      return
+    }
+    const segId = getSegmentIdAtPixel(imgPos.x, imgPos.y)
+    const uniqueVals = new Set(maskData.value)
+    console.debug(`[DEBUG pipette] click at stage(${pos.x.toFixed(0)}, ${pos.y.toFixed(0)}) -> image(${imgPos.x}, ${imgPos.y}) -> segId=${segId}, numSegments=${numSegments.value}, unique_in_mask=[${[...uniqueVals].sort((a,b)=>a-b).join(',')}], maskDimensions=${maskWidth.value}x${maskHeight.value}`)
+    if (segId === 0) {
+      console.debug('[DEBUG pipette] BLOCKED: segId is 0 (background)')
+      return
+    }
+    store.selectedSegmentId = segId
+    updateHighlight(segId)
+    return
+  }
+
+  if (tool === 'merge') {
+    if (!maskData.value) return
+    const imgPos = getImagePixel(pos.x, pos.y)
+    if (!imgPos) return
+    const segId = getSegmentIdAtPixel(imgPos.x, imgPos.y)
+    if (segId === 0) return
+
+    if (store.mergeSourceId === null) {
+      store.mergeSourceId = segId
+      updateHighlight(segId)
+      return
+    }
+
+    if (segId === store.mergeSourceId) return
+
+    store.pushUndoState()
+    mergeSegments(maskData.value, store.mergeSourceId, segId)
+    fullRecolorize()
+    store.isDirty = true
+    store.mergeSourceId = null
+    store.mergeTargetHoverId = null
+    highlightCanvasEl.value = null
+    highlightCtx.value = null
+    return
+  }
+}
+
+function handleStageMouseMove(_e: any) {
+  const stage = getStage()
+  if (!stage) return
+  const pos = stage.getPointerPosition()
+  if (!pos) return
+
+  const imgPos = stageToImagePos(pos.x, pos.y)
+  if (imgPos) {
+    brushMouseX.value = imgPos.x
+    brushMouseY.value = imgPos.y
+  }
+
+  if (isPanning.value) {
+    const dx = pos.x - panStartX.value
+    const dy = pos.y - panStartY.value
+    stage.position({
+      x: panStartStageX.value + dx,
+      y: panStartStageY.value + dy,
+    })
+    stageX.value = stage.x()
+    stageY.value = stage.y()
+    return
+  }
+
+  if (isBrushDrawing.value && maskData.value && selectedSegmentId.value) {
+    const imgPos = getImagePixel(pos.x, pos.y)
+    if (!imgPos) return
+    const paintFn = brushShape.value === 'circle' ? paintCircle : paintSquare
+    const bbox = paintFn(maskData.value, maskWidth.value, maskHeight.value, imgPos.x, imgPos.y, brushSize.value / 2, selectedSegmentId.value)
+    brushLastX.value = imgPos.x
+    brushLastY.value = imgPos.y
+    partialRecolorize(bbox.minX, bbox.maxX, bbox.minY, bbox.maxY)
+    store.isDirty = true
+    updateHighlight(selectedSegmentId.value)
+    return
+  }
+
+  if (activeTool.value === 'merge' && maskData.value && store.mergeSourceId !== null) {
+    const imgPos = getImagePixel(pos.x, pos.y)
+    if (!imgPos) return
+    const segId = getSegmentIdAtPixel(imgPos.x, imgPos.y)
+    if (segId === store.mergeSourceId) {
+      if (store.mergeTargetHoverId !== null) {
+        store.mergeTargetHoverId = null
+        updateHighlight(store.mergeSourceId)
+      }
+      return
+    }
+    store.mergeTargetHoverId = segId
+    const srcBoundary = findSegmentBoundary(maskData.value, maskWidth.value, maskHeight.value, store.mergeSourceId)
+    const tgtBoundary = findSegmentBoundary(maskData.value, maskWidth.value, maskHeight.value, segId)
+    const allPoints = [...srcBoundary, ...tgtBoundary]
+    if (allPoints.length === 0) return
+    const canvas = document.createElement('canvas')
+    canvas.width = maskWidth.value
+    canvas.height = maskHeight.value
+    const ctx = canvas.getContext('2d')!
+    ctx.fillStyle = 'rgba(255, 215, 0, 0.8)'
+    for (const pt of allPoints) {
+      ctx.fillRect(pt.x - 1, pt.y - 1, 3, 3)
+    }
+    highlightCanvasEl.value = canvas
+    highlightCtx.value = ctx
+    return
+  }
+}
+
+function handleStageMouseUp() {
+  isPanning.value = false
+  isBrushDrawing.value = false
+}
+
+function handleContainerMouseDown(e: MouseEvent) {
+  if (e.button === 0 && activeTool.value === 'none' && !isPreviewActive.value) {
+    previousViewMode.value = viewMode.value
+    isPreviewActive.value = true
+    store.setViewMode('original')
+  }
+}
+
+function handleContainerMouseUp() {
+  if (isPreviewActive.value && previousViewMode.value !== null) {
+    store.setViewMode(previousViewMode.value)
+    isPreviewActive.value = false
+    previousViewMode.value = null
+  }
+}
+
+function handleContainerMouseLeave() {
+  if (isPreviewActive.value && previousViewMode.value !== null) {
+    store.setViewMode(previousViewMode.value)
+    isPreviewActive.value = false
+    previousViewMode.value = null
+  }
+}
+
+import { paintCircle, paintSquare, mergeSegments } from '@/utils/maskUtils'
+
+async function loadImage() {
+  if (!selectedImage.value) {
+    baseImageEl.value = null
+    imageWidth.value = 0
+    imageHeight.value = 0
+    return
+  }
+
+  const url = `/api/v1/images/${selectedImage.value.id}/download`
+  const img = new Image()
+  img.crossOrigin = 'anonymous'
+  img.src = url
+  await new Promise<void>((resolve, reject) => {
+    img.onload = () => resolve()
+    img.onerror = reject
+  })
+  baseImageEl.value = img
+  imageWidth.value = img.width
+  imageHeight.value = img.height
+
+  await nextTick()
+  computeFitScale()
+}
+
+function computeFitScale() {
+  if (!imageWidth.value || !imageHeight.value || !containerWidth.value || !containerHeight.value) return
+  const scaleX = containerWidth.value / imageWidth.value
+  const scaleY = containerHeight.value / imageHeight.value
+  fitScale.value = Math.min(scaleX, scaleY, 1)
+  stageScale.value = fitScale.value
+  const scaledW = imageWidth.value * fitScale.value
+  const scaledH = imageHeight.value * fitScale.value
+  stageX.value = (containerWidth.value - scaledW) / 2
+  stageY.value = (containerHeight.value - scaledH) / 2
+}
+
+async function loadSegmentationResult() {
+  if (!selectedImage.value) {
+    segmentationResult.value = null
+    analysisResult.value = null
+    return
+  }
+
+  const wasPreviouslyLoaded = segmentationResult.value !== null
+
+  if (viewMode.value === 'pca' || viewMode.value === 'attention') {
+    if (!selectedImage.value.has_analysis) {
+      segmentationResult.value = null
+      return
+    }
+    try {
+      const projectId = selectedImage.value.project_id
+      const imageId = selectedImage.value.id
+      const type = viewMode.value
+      const path = `/api/v1/results/projects/${projectId}/analyses/${imageId}_${type}.png`
+      
+      const img = new Image()
+      img.crossOrigin = 'anonymous'
+      img.src = path + '?t=' + Date.now()
+      await new Promise<void>((resolve, reject) => {
+        img.onload = () => resolve()
+        img.onerror = reject
+      })
+
+      if (!maskCanvasEl.value) {
+        const canvas = document.createElement('canvas')
+        maskCanvasEl.value = canvas
+      }
+      maskCanvasEl.value.width = img.width || imageWidth.value
+      maskCanvasEl.value.height = img.height || imageHeight.value
+      const ctx = maskCanvasEl.value.getContext('2d')
+      if (ctx) {
+        ctx.clearRect(0, 0, maskCanvasEl.value.width, maskCanvasEl.value.height)
+        ctx.drawImage(img, 0, 0)
+        maskColorCtx.value = ctx
+        maskVersion.value++
+        const layer = maskLayer.value?.getNode()
+        layer?.batchDraw()
+      }
+    } catch (e) {
+      console.error('Failed to load analysis result:', e)
+    }
+    return
+  }
+
+  if (selectedImage.value.status !== 'completed') {
+    segmentationResult.value = null
+    return
+  }
+
+  try {
+    const result = await fetch(`/api/v1/images/${selectedImage.value.id}/result`).then(r => r.json())
+    segmentationResult.value = result
+
+    if (result) {
+      console.debug(`[DEBUG loadSegmentationResult] activeTool='${activeTool.value}', will call ${activeTool.value !== 'none' ? 'loadMaskForEditing' : 'loadServerColorizedMask'}`)
+      if (activeTool.value !== 'none') {
+        await loadMaskForEditing()
+      } else {
+        await loadServerColorizedMask()
+      }
+      console.debug(`[DEBUG loadSegmentationResult] after loading: maskData=${maskData.value ? 'loaded' : 'NULL'}, numSegments=${numSegments.value}`)
+
+      if (!wasPreviouslyLoaded && viewMode.value === 'original') {
+        store.setViewMode('mask')
+      }
+    }
+  } catch (e) {
+    console.error('Failed to load segmentation result:', e)
+  }
+}
+
+async function loadMaskForEditing() {
+  if (!selectedImage.value) return
+  const imageData = await store.loadMaskData(selectedImage.value.id)
+  if (!imageData) return
+
+  if (!maskCanvasEl.value) {
+    const canvas = document.createElement('canvas')
+    canvas.width = maskWidth.value
+    canvas.height = maskHeight.value
+    maskCanvasEl.value = canvas
+    maskColorCtx.value = canvas.getContext('2d')
+  } else {
+    maskCanvasEl.value.width = maskWidth.value
+    maskCanvasEl.value.height = maskHeight.value
+  }
+
+  fullRecolorize()
+}
+
+async function loadServerColorizedMask() {
+  if (!segmentationResult.value) return
+  const result = segmentationResult.value
+  const path = viewMode.value === 'boundary'
+    ? (result.boundaries_path ?? result.mask_path)
+    : result.mask_path
+
+  const params = new URLSearchParams()
+  if (viewMode.value !== 'boundary') params.set('colorize', 'true')
+  if (showSegmentIds.value) params.set('show_ids', 'true')
+  if (showSimilarityScores.value) params.set('show_scores', 'true')
+  if (showBboxes.value) params.set('show_bboxes', 'true')
+  params.set('t', String(Date.now()))
+
+  const url = path + '?' + params.toString()
+
+  const img = new Image()
+  img.crossOrigin = 'anonymous'
+  img.src = url
+  await new Promise<void>((resolve, reject) => {
+    img.onload = () => resolve()
+    img.onerror = reject
+  })
+
+  if (!maskCanvasEl.value) {
+    const canvas = document.createElement('canvas')
+    maskCanvasEl.value = canvas
+  }
+  maskCanvasEl.value.width = img.width || imageWidth.value
+  maskCanvasEl.value.height = img.height || imageHeight.value
+  const ctx = maskCanvasEl.value.getContext('2d')
+  if (ctx) {
+    ctx.clearRect(0, 0, maskCanvasEl.value.width, maskCanvasEl.value.height)
+    ctx.drawImage(img, 0, 0)
+    maskColorCtx.value = ctx
+    maskVersion.value++
+    const layer = maskLayer.value?.getNode()
+    layer?.batchDraw()
+  }
+
+// Load raw mask data for pipette/selection tools (skip if labels/scores shown - they render from backend)
+    const needsRawData = !showSegmentIds.value && !showSimilarityScores.value && !showBboxes.value
+    if (needsRawData) {
+      console.debug('[DEBUG loadServerColorizedMask] loading mask data for editing...')
+      await loadMaskForEditing()
+      console.debug(`[DEBUG loadServerColorizedMask] after loadMaskForEditing: maskData=${maskData.value ? 'loaded' : 'NULL'}, numSegments=${numSegments.value}, maskDimensions=${maskWidth.value}x${maskHeight.value}`)
+    } else {
+      console.debug('[DEBUG loadServerColorizedMask] skipping raw data load (labels/scores shown from backend)')
+    }
+  }
+
+function updateContainerSize() {
+  if (containerRef.value) {
+    containerWidth.value = containerRef.value.clientWidth
+    containerHeight.value = containerRef.value.clientHeight
+  }
+}
+
+watch([containerWidth, containerHeight], () => {
+  if (!imageWidth.value || !imageHeight.value) return
+  const oldFitScale = fitScale.value
+  computeFitScale()
+
+  if (stageScale.value !== fitScale.value) {
+    const zoomRatio = stageScale.value / oldFitScale
+    stageScale.value = fitScale.value * zoomRatio
+    const scaledW = imageWidth.value * stageScale.value
+    const scaledH = imageHeight.value * stageScale.value
+    stageX.value = (containerWidth.value - scaledW) / 2
+    stageY.value = (containerHeight.value - scaledH) / 2
+  }
+})
+
+watch(selectedImageId, async (newId, oldId) => {
+  if (newId && newId !== oldId) {
+    highlightCanvasEl.value = null
+    highlightCtx.value = null
+    store.selectedSegmentId = null
+    store.mergeSourceId = null
+    store.mergeTargetHoverId = null
+    maskCanvasEl.value = null
+    maskColorCtx.value = null
+    store.maskData = null
+    store.maskWidth = 0
+    store.maskHeight = 0
+    store.numSegments = 0
+    store.undoStack = []
+    store.redoStack = []
+    store.isDirty = false
+    await loadImage()
+    await loadSegmentationResult()
+  }
+})
+
+watch(selectedImageId, () => {
+  if (selectedImage.value && !availableViewModes.value.includes(viewMode.value)) {
+    store.setViewMode('original')
+  }
+})
+
+watch(() => selectedImage.value?.updated_at, async () => {
+  await loadSegmentationResult()
+})
+
+watch(viewMode, async () => {
+    if (activeTool.value === 'none') {
+      const requestId = ++loadSegmentationRequestId.value
+      await loadSegmentationResult()
+      if (requestId !== loadSegmentationRequestId.value) {
+        return
+      }
+    }
+  })
+
+watch(showSegmentIds, async () => {
+    if (activeTool.value === 'none') {
+      const requestId = ++loadSegmentationRequestId.value
+      await loadSegmentationResult()
+      if (requestId !== loadSegmentationRequestId.value) {
+        return
+      }
+    } else if (selectedImage.value?.status === 'completed') {
+      if (showSegmentIds.value || showSimilarityScores.value || showBboxes.value) {
+        await loadServerColorizedMask()
+      } else {
+        fullRecolorize()
+      }
+    }
+  })
+
+watch(showSimilarityScores, async () => {
+    if (activeTool.value === 'none') {
+      const requestId = ++loadSegmentationRequestId.value
+      await loadSegmentationResult()
+      if (requestId !== loadSegmentationRequestId.value) {
+        return
+      }
+    } else if (selectedImage.value?.status === 'completed') {
+      if (showSegmentIds.value || showSimilarityScores.value || showBboxes.value) {
+        await loadServerColorizedMask()
+      } else {
+        fullRecolorize()
+      }
+    }
+  })
+
+watch(activeTool, async (newTool) => {
+    console.debug(`[DEBUG activeTool] changed to '${newTool}', maskData=${maskData.value ? 'loaded' : 'NULL'}, numSegments=${numSegments.value}, maskDimensions=${maskWidth.value}x${maskHeight.value}`)
+    if (newTool !== 'none' && viewMode.value === 'original') {
+      store.setViewMode('mask')
+    }
+    if (newTool !== 'none' && selectedImage.value?.status === 'completed') {
+      console.debug('[DEBUG activeTool] loading mask data for editing...')
+      await loadMaskForEditing()
+      console.debug(`[DEBUG activeTool] after loadMaskForEditing: maskData=${maskData.value ? 'loaded' : 'NULL'}, numSegments=${numSegments.value}, maskDimensions=${maskWidth.value}x${maskHeight.value}`)
+    }
+    if (newTool === 'none') {
+      highlightCanvasEl.value = null
+      highlightCtx.value = null
+      bboxCanvasEl.value = null
+      store.selectedSegmentId = null
+      store.mergeSourceId = null
+      store.mergeTargetHoverId = null
+      if (viewMode.value !== 'original') {
+        const requestId = ++loadSegmentationRequestId.value
+        await loadSegmentationResult()
+        if (requestId !== loadSegmentationRequestId.value) {
+          return
+        }
+      } else {
+        maskCanvasEl.value = null
+        maskColorCtx.value = null
+      }
+    } else {
+      if (showBboxes.value) {
+        updateBboxes()
+      }
+    }
+  })
+
+watch(selectedSegmentId, (newId) => {
+  if (newId !== null && maskData.value) {
+    updateHighlight(newId)
+  } else {
+    highlightCanvasEl.value = null
+    highlightCtx.value = null
+  }
+})
+
+watch(maskData, () => {
+  fullRecolorize()
+  if (selectedSegmentId.value) {
+    updateHighlight(selectedSegmentId.value)
+  }
+  if (activeTool.value !== 'none') {
+    updateBboxes()
+  }
+})
+
+watch(showBboxes, async () => {
+    if (activeTool.value === 'none') {
+      const requestId = ++loadSegmentationRequestId.value
+      await loadSegmentationResult()
+      if (requestId !== loadSegmentationRequestId.value) {
+        return
+      }
+    } else {
+      updateBboxes()
+    }
+  })
+
+watch(bboxThreshold, async () => {
+    if (activeTool.value !== 'none') {
+      updateBboxes()
+    } else if (showBboxes.value) {
+      const requestId = ++loadSegmentationRequestId.value
+      await loadSegmentationResult()
+      if (requestId !== loadSegmentationRequestId.value) {
+        return
+      }
+    }
+  })
+
+watch(numSegments, () => {
+  if (activeTool.value !== 'none') {
+    updateBboxes()
+  }
+})
+
+onMounted(() => {
+  if (selectedImage.value) {
+    loadImage()
+    loadSegmentationResult()
+  }
+
+  if (containerRef.value) {
+    resizeObserver = new ResizeObserver(() => {
+      updateContainerSize()
+    })
+    resizeObserver.observe(containerRef.value)
+    updateContainerSize()
+  }
+})
+
+onUnmounted(() => {
+  if (resizeObserver) {
+    resizeObserver.disconnect()
+  }
+})
+</script>
