@@ -109,6 +109,7 @@ import { ref, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useProjectStore } from '@/stores/project'
 import { colorizeMask, findSegmentBoundary, findAllSegmentBBoxes, turboColor } from '@/utils/maskUtils'
+import type { ViewMode } from '@/types'
 
 const store = useProjectStore()
 const {
@@ -122,6 +123,8 @@ const containerRef = ref<HTMLDivElement | null>(null)
 const stageRef = ref<any>(null)
 
 const previousViewMode = ref<ViewMode | null>(null)
+const bboxForcedOriginal = ref(false)
+const userManuallyChangedViewMode = ref(false)
 const isPreviewActive = ref(false)
 
 const containerWidth = ref(0)
@@ -335,7 +338,6 @@ function updateBboxes() {
   ctx.clearRect(0, 0, canvas.width, canvas.height)
 
   const scale = stageScale.value || 1
-  const outlineWidth = Math.max(2, Math.round(4 / scale))
   const strokeWidth = Math.max(1, Math.round(2 / scale))
   const fontSize = Math.max(10, Math.round(Math.min(maskWidth.value, maskHeight.value) / 40))
 
@@ -347,10 +349,6 @@ function updateBboxes() {
     const colorStr = `rgb(${r},${g},${b})`
 
     for (const bbox of bboxes) {
-      ctx.strokeStyle = `rgba(0,0,0,0.4)`
-      ctx.lineWidth = outlineWidth
-      ctx.strokeRect(bbox.minX - 2, bbox.minY - 2, bbox.maxX - bbox.minX + 5, bbox.maxY - bbox.minY + 5)
-
       ctx.strokeStyle = colorStr
       ctx.lineWidth = strokeWidth
       ctx.strokeRect(bbox.minX, bbox.minY, bbox.maxX - bbox.minX + 1, bbox.maxY - bbox.minY + 1)
@@ -881,7 +879,7 @@ async function loadSegmentationResult() {
       }
       console.debug(`[DEBUG loadSegmentationResult] after loading: maskData=${maskData.value ? 'loaded' : 'NULL'}, numSegments=${numSegments.value}`)
 
-      if (!wasPreviouslyLoaded && viewMode.value === 'original') {
+      if (!wasPreviouslyLoaded && viewMode.value === 'original' && !bboxForcedOriginal.value) {
         store.setViewMode('mask')
       }
     }
@@ -1014,6 +1012,12 @@ watch(() => selectedImage.value?.updated_at, async () => {
 })
 
 watch(viewMode, async () => {
+    if (bboxForcedOriginal.value) {
+      if (!userManuallyChangedViewMode.value) {
+        userManuallyChangedViewMode.value = true
+      }
+      return
+    }
     if (activeTool.value === 'none') {
       const requestId = ++loadSegmentationRequestId.value
       await loadSegmentationResult()
@@ -1108,12 +1112,38 @@ watch(maskData, () => {
   }
 })
 
-watch(showBboxes, async () => {
+watch(showBboxes, async (enabled) => {
+    if (enabled) {
+      userManuallyChangedViewMode.value = false
+      if (viewMode.value !== 'original') {
+        previousViewMode.value = viewMode.value as ViewMode
+        bboxForcedOriginal.value = true
+        viewMode.value = 'original'
+      } else {
+        bboxForcedOriginal.value = false
+      }
+    } else {
+      bboxCanvasEl.value = null
+      const restoreMode = userManuallyChangedViewMode.value && previousViewMode.value
+        ? previousViewMode.value
+        : (previousViewMode.value && previousViewMode.value !== 'original' ? previousViewMode.value : 'mask')
+      viewMode.value = restoreMode
+      previousViewMode.value = null
+      bboxForcedOriginal.value = false
+      userManuallyChangedViewMode.value = false
+    }
     if (activeTool.value === 'none') {
-      const requestId = ++loadSegmentationRequestId.value
-      await loadSegmentationResult()
-      if (requestId !== loadSegmentationRequestId.value) {
-        return
+      if (viewMode.value === 'original' && showBboxes.value) {
+        if (!maskData.value || !maskWidth.value || !maskHeight.value) {
+          await loadMaskForEditing()
+        }
+        updateBboxes()
+      } else {
+        const requestId = ++loadSegmentationRequestId.value
+        await loadSegmentationResult()
+        if (requestId !== loadSegmentationRequestId.value) {
+          return
+        }
       }
     } else {
       updateBboxes()
