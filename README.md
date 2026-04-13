@@ -64,7 +64,7 @@ Three cleanup passes run after the PDE:
 
 **Island absorption** finds connected components that are too small to be meaningful (configurable threshold) and reassigns them to their dominant neighbor. This handles fragments from texturally ambiguous regions.
 
-**Semantic merging** looks at adjacent segment pairs and merges any two whose feature centroids are sufficiently similar. This recovers cases where the same object was over-split by spectral clustering, for example, a person's torso and legs ending up as separate clusters.
+**Semantic merging** looks at adjacent segment pairs and merges any two that are determined to belong to the same object. This is done in two stages. The first stage compares the average DINOv2 feature vectors of the two segments directly: if their cosine similarity is high enough, they are merged immediately. The second stage handles a harder class of over-segmentation where the direct similarity is lower than the merge threshold but the two fragments are still well-connected through the affinity graph. This occurs on objects with internally varied appearance, such as an animal where the face and flank produce genuinely different patch embeddings despite being the same object. For these cases, diffusion distance is used as a second opinion: it measures how well-connected two segments are through all intermediate patches rather than point-to-point, catching fragment pairs that the cosine stage misses.
 
 ---
 
@@ -133,7 +133,7 @@ Open http://localhost:8780 in your browser.
 | `original` | Raw input image |
 | `mask` | Colored segmentation mask |
 | `boundary` | Segment boundaries in red |
-| `pca` | PCA of DINOv2 features (3 components → RGB) — useful for diagnosing feature quality |
+| `pca` | PCA of DINOv2 features (3 components → RGB), useful for diagnosing feature quality |
 | `attention` | DINOv2 CLS attention heatmap |
 
 5. **Edit** using the brush, pipette, or merge tools to fix segments manually
@@ -245,10 +245,25 @@ Setting `auto_max_objects` too high on simple scenes (e.g., a portrait with 3 ob
 | `gf_radius` | 15 | Guided filter spatial radius |
 | `gf_eps` | 1e-4 | Guided filter edge sensitivity |
 | `merge_threshold` | 0.90 | Merge adjacent segments with cosine similarity above this |
+| `merge_use_diffusion` | true | Enable diffusion distance as a second merge stage |
+| `merge_diffusion_cosine_floor` | 0.55 | Minimum cosine similarity for a pair to be considered by diffusion |
+| `merge_diffusion_threshold` | 0.30 | Maximum diffusion distance to trigger a merge |
+| `merge_diffusion_t` | 2 | Diffusion time steps |
+| `merge_diffusion_eig_floor` | 0.01 | Minimum relative eigenvalue to include in diffusion computation |
 
 **`min_island_ratio`**: a value of 0.005 means any connected component smaller than 0.5% of the image is absorbed. For a 1000×800 image, that's ~4000 pixels. If many small valid objects are being swallowed (e.g. a scene with distant cars or signage), lower this to 0.002. If fragment noise persists, raise to 0.01.
 
-**`merge_threshold`**: controls when two adjacent segments are considered the same object and merged. At 0.90, only nearly identical feature centroids trigger a merge - this is pretty conservative value. Lowering to 0.7-0.85 is useful when large objects (people, animals) are consistently split into 2–3 parts, but watch for unintended merges in scenes with texturally similar but distinct objects. Raising above 0.92 effectively disables merging because of high similarity requirements.
+**`merge_threshold`**: controls when two adjacent segments are considered the same object and merged by the first (cosine) stage. At 0.90, only nearly identical feature centroids trigger a merge - this is a conservative value. Lowering to 0.7-0.85 is useful when large objects (people, animals) are consistently split into 2-3 parts, but watch for unintended merges in scenes with texturally similar but distinct objects. Raising above 0.92 effectively disables the cosine stage.
+
+**`merge_use_diffusion`**: master switch for the diffusion distance merge stage. When disabled, the merge step falls back to cosine similarity only. Useful for A/B testing whether the diffusion stage is helping or hurting on a given image class.
+
+**`merge_diffusion_cosine_floor`**: pairs with cosine similarity below this value are not considered by the diffusion stage at all, regardless of their diffusion distance. This is a safety rail that prevents merging segments whose features are too dissimilar to be plausibly the same object. The default of 0.55 sits just below the observed intra-object similarity range for challenging cases like animals with varied coat patterns. Raise this if the diffusion stage is producing unexpected merges; lower it if cases you want to catch are still being skipped.
+
+**`merge_diffusion_threshold`**: the maximum diffusion distance at which two segments are merged by the diffusion stage. Lower values are more conservative and produce fewer merges; higher values are more aggressive. The right value depends on the eigenvalue scale of your specific images, so it is worth enabling DEBUG logging and checking the logged diffusion distances for known correct and incorrect pairs before committing to a number. The default of 0.30 is a reasonable starting point.
+
+**`merge_diffusion_t`**: the number of steps the diffusion walks through the affinity graph. At t=1, only direct patch-to-patch connections matter. At t=2 or t=3, indirect connections through intermediate patches are also captured, which is what allows the diffusion stage to merge fragments of the same object even when their direct similarity is low. Values above 4 risk over-merging because enough hops connect almost anything. The useful range for most images is 1 to 3.
+
+**`merge_diffusion_eig_floor`**: eigenvectors whose eigenvalue is below this fraction of the maximum eigenvalue are excluded from the diffusion computation. These low-eigenvalue components correspond to noise in the affinity matrix rather than coherent structure. The default of 0.01 (1% of max) works well in practice. Lower this to 0.005 if diffusion distances seem erratic; raise to 0.05 on heavily textured images where noise eigenvectors are more prevalent.
 
 **`gf_radius` / `gf_eps`**: the guided filter uses the grayscale image as a guide to sharpen probability map boundaries. Larger `gf_radius` produces smoother boundaries but may over-smooth fine structure. Smaller `gf_eps` makes the filter respond more strongly to edges; larger `gf_eps` makes it behave more like a plain blur. The defaults work well; the main reason to touch these is if boundaries look overly jaggy (`gf_radius` up) or if fine object outlines are being rounded off (`gf_radius` down, `gf_eps` up).
 
@@ -437,7 +452,13 @@ Scenes dominated by repetitive texture (tiled floors, gravel, dense foliage, cro
 
 ### Large uniform objects
 
-Very large objects with internally consistent appearance (open sky, a plain wall, a road surface) sometimes get split across multiple segments when a slight lighting gradient or compression artifact creates just enough feature variation for spectral clustering to find a cut. The `merge_threshold` parameter is the right lever for this, but it has to be tuned carefully to avoid merging genuinely distinct regions that happen to be adjacent.
+Very large objects with internally consistent appearance (open sky, a plain wall, a road surface) sometimes get split across multiple segments when a slight lighting gradient or compression artifact creates just enough feature variation for spectral clustering to find a cut. The `merge_threshold` parameter is the right lever for straightforward cases. For objects where the feature variation is higher -- a large animal, a person in patterned clothing -- `merge_threshold` alone is often not enough because the cosine similarity between fragments sits well below the safe threshold range. Enabling `merge_use_diffusion` is the more effective approach in those cases: the diffusion stage can recover fragments that are well-connected through intermediate patches even when their direct feature similarity is low.
+
+### Over-segmentation
+
+The dominant failure mode on natural scene images is over-segmentation: one real-world object is split into two or more segments because spectral clustering found genuine feature variation within it. Objects with internally varied appearance -- animals, people, objects with complex surface texture -- are particularly prone to this. The cosine-based merge step alone cannot recover these cases reliably because intra-object cosine similarity can be as low as 0.55-0.70, far below a safe merge threshold.
+
+Enabling `merge_use_diffusion` is the most effective mitigation currently available. The diffusion stage consults the full affinity graph structure rather than direct pairwise similarity, and can identify fragments that are well-connected through shared intermediate regions even when they are not directly similar. Tune `merge_diffusion_cosine_floor` and `merge_diffusion_threshold` based on the debug-logged distance values for your specific image class before committing to defaults.
 
 ### Small objects
 
@@ -464,6 +485,8 @@ Segprob is a general-purpose tool. On domains where labeled data exists and cons
 
 This project dynamically downloads pretrained DINOv2 weights at runtime.
 These weights are licensed under CC-BY-NC 4.0 (non-commercial).
+
+For results illustration the README.md file uses Pascal VOC that is released under the Creative Commons Attribution 2.5 License. Users are free to share, adapt, and use the dataset, provided appropriate credit is given. 
 
 ⚠️ Important:
 - The repository itself is MIT licensed.

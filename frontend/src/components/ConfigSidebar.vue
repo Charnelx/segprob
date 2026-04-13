@@ -124,15 +124,299 @@
           min="0"
           max="0.1"
           step="0.001"
-          class="w-full"
-        />
+  class="w-full"
+  />
+  </div>
+
+  <div class="space-y-1">
+  <div class="flex justify-between text-sm">
+  <TooltipLabel :text="tooltips.wormhole_threshold">
+    <label>Wormhole Threshold</label>
+  </TooltipLabel>
+  <span class="text-gray-500">{{ localSettings.wormhole_threshold.toFixed(2) }}</span>
+  </div>
+  <input
+  type="range"
+  :value="localSettings.wormhole_threshold"
+  @input="updateSetting('wormhole_threshold', Number(($event.target as HTMLInputElement).value))"
+  min="0"
+  max="1"
+  step="0.01"
+  class="w-full"
+  />
+  </div>
+
+  <label class="flex items-center gap-2 text-sm">
+  <input
+  type="checkbox"
+  :checked="localSettings.merge_use_diffusion"
+  @change="updateSetting('merge_use_diffusion', ($event.target as HTMLInputElement).checked)"
+  class="rounded"
+  />
+  <TooltipLabel :text="tooltips.merge_use_diffusion">Use Diffusion Merge</TooltipLabel>
+  </label>
+
+  <div v-if="localSettings.merge_use_diffusion" class="space-y-3 pl-2 border-l-2 border-gray-200">
+  <div class="space-y-1">
+  <div class="flex justify-between text-sm">
+  <TooltipLabel :text="tooltips.merge_diffusion_threshold">
+    <label>Diffusion Threshold</label>
+  </TooltipLabel>
+  <span class="text-gray-500">{{ localSettings.merge_diffusion_threshold.toFixed(2) }}</span>
+  </div>
+  <input
+  type="range"
+  :value="localSettings.merge_diffusion_threshold"
+  @input="updateSetting('merge_diffusion_threshold', Number(($event.target as HTMLInputElement).value))"
+  min="0"
+  max="1"
+  step="0.01"
+  class="w-full"
+  />
+  </div>
+
+  <div class="space-y-1">
+  <div class="flex justify-between text-sm">
+  <TooltipLabel :text="tooltips.merge_diffusion_cosine_floor">
+    <label>Diffusion Cosine Floor</label>
+  </TooltipLabel>
+  <span class="text-gray-500">{{ localSettings.merge_diffusion_cosine_floor.toFixed(2) }}</span>
+  </div>
+  <input
+  type="range"
+  :value="localSettings.merge_diffusion_cosine_floor"
+  @input="updateSetting('merge_diffusion_cosine_floor', Number(($event.target as HTMLInputElement).value))"
+  min="0"
+  max="1"
+  step="0.01"
+  class="w-full"
+  />
+  </div>
+
+  <div class="space-y-1">
+  <TooltipLabel :text="tooltips.merge_diffusion_t">
+  <label class="text-sm">Diffusion T</label>
+  </TooltipLabel>
+  <input
+  type="number"
+  :value="localSettings.merge_diffusion_t"
+  @input="updateSetting('merge_diffusion_t', Number(($event.target as HTMLInputElement).value))"
+  min="1"
+  max="10"
+  step="1"
+  class="w-full border rounded px-2 py-1 text-sm"
+  />
+  </div>
+
+  <div class="space-y-1">
+  <div class="flex justify-between text-sm">
+  <TooltipLabel :text="tooltips.merge_diffusion_eig_floor">
+    <label>Diffusion Eig Floor</label>
+  </TooltipLabel>
+  <span class="text-gray-500">{{ localSettings.merge_diffusion_eig_floor.toFixed(3) }}</span>
+  </div>
+  <input
+  type="range"
+  :value="localSettings.merge_diffusion_eig_floor"
+  @input="updateSetting('merge_diffusion_eig_floor', Number(($event.target as HTMLInputElement).value))"
+  min="0"
+  max="0.1"
+  step="0.001"
+  class="w-full"
+  />
+  </div>
       </div>
     </div>
 
     <div class="space-y-3 border-t pt-3">
-      <h3 class="text-xs font-semibold text-gray-500 uppercase">Advanced</h3>
+      <h3 class="text-xs font-semibold text-gray-500 uppercase">Refinement</h3>
+
+      <label class="flex items-center gap-2 text-sm">
+        <input
+          type="checkbox"
+          :checked="localSettings.refine_boundaries"
+          @change="updateSetting('refine_boundaries', ($event.target as HTMLInputElement).checked)"
+          class="rounded"
+        />
+        <TooltipLabel :text="tooltips.refine_boundaries">Refine Boundaries</TooltipLabel>
+      </label>
+
+      <div v-if="localSettings.refine_boundaries" class="space-y-3 pl-2 border-l-2 border-gray-200">
+        <div class="space-y-1">
+          <div class="flex justify-between text-sm">
+            <TooltipLabel :text="tooltips.wave_max_iters">
+              <label>Max Iterations</label>
+            </TooltipLabel>
+            <span class="text-gray-500">{{ localSettings.wave_max_iters }}</span>
+          </div>
+          <input
+            type="range"
+            :value="localSettings.wave_max_iters"
+            @input="updateSetting('wave_max_iters', Number(($event.target as HTMLInputElement).value))"
+            min="1"
+            max="100"
+            step="1"
+            class="w-full"
+          />
+        </div>
 
         <div class="space-y-1">
+          <div class="flex justify-between text-sm">
+            <TooltipLabel :text="tooltips.wave_entry_threshold">
+              <label>Entry Threshold</label>
+            </TooltipLabel>
+            <span class="text-gray-500">{{ localSettings.wave_entry_threshold.toFixed(1) }}</span>
+          </div>
+          <input
+            type="range"
+            :value="localSettings.wave_entry_threshold"
+            @input="updateSetting('wave_entry_threshold', Number(($event.target as HTMLInputElement).value))"
+            min="0.1"
+            max="10"
+            step="0.1"
+            class="w-full"
+          />
+        </div>
+
+        <div class="space-y-1">
+          <div class="flex justify-between text-sm">
+            <TooltipLabel :text="tooltips.wave_min_core_pixels">
+              <label>Min Core Pixels</label>
+            </TooltipLabel>
+            <span class="text-gray-500">{{ localSettings.wave_min_core_pixels }}</span>
+          </div>
+          <input
+            type="range"
+            :value="localSettings.wave_min_core_pixels"
+            @input="updateSetting('wave_min_core_pixels', Number(($event.target as HTMLInputElement).value))"
+            min="10"
+            max="500"
+            step="10"
+            class="w-full"
+          />
+        </div>
+
+        <div class="space-y-1">
+          <div class="flex justify-between text-sm">
+            <TooltipLabel :text="tooltips.wave_min_segment_pixels">
+              <label>Min Segment Pixels</label>
+            </TooltipLabel>
+            <span class="text-gray-500">{{ localSettings.wave_min_segment_pixels }}</span>
+          </div>
+          <input
+            type="range"
+            :value="localSettings.wave_min_segment_pixels"
+            @input="updateSetting('wave_min_segment_pixels', Number(($event.target as HTMLInputElement).value))"
+            min="10"
+            max="1000"
+            step="10"
+            class="w-full"
+          />
+        </div>
+
+        <div class="space-y-1">
+          <div class="flex justify-between text-sm">
+            <TooltipLabel :text="tooltips.wave_erosion_radius">
+              <label>Erosion Radius</label>
+            </TooltipLabel>
+            <span class="text-gray-500">{{ localSettings.wave_erosion_radius }}</span>
+          </div>
+          <input
+            type="range"
+            :value="localSettings.wave_erosion_radius"
+            @input="updateSetting('wave_erosion_radius', Number(($event.target as HTMLInputElement).value))"
+            min="1"
+            max="32"
+            step="1"
+            class="w-full"
+          />
+        </div>
+
+        <div class="space-y-1">
+          <div class="flex justify-between text-sm">
+            <TooltipLabel :text="tooltips.wave_compactness_threshold">
+              <label>Compactness Threshold</label>
+            </TooltipLabel>
+            <span class="text-gray-500">{{ localSettings.wave_compactness_threshold.toFixed(2) }}</span>
+          </div>
+          <input
+            type="range"
+            :value="localSettings.wave_compactness_threshold"
+            @input="updateSetting('wave_compactness_threshold', Number(($event.target as HTMLInputElement).value))"
+            min="0.01"
+            max="0.5"
+            step="0.01"
+            class="w-full"
+          />
+        </div>
+
+        <div class="space-y-1">
+          <div class="flex justify-between text-sm">
+            <TooltipLabel :text="tooltips.wave_sdf_smooth_radius">
+              <label>SDF Smooth Radius</label>
+            </TooltipLabel>
+            <span class="text-gray-500">{{ localSettings.wave_sdf_smooth_radius }}</span>
+          </div>
+          <input
+            type="range"
+            :value="localSettings.wave_sdf_smooth_radius"
+            @input="updateSetting('wave_sdf_smooth_radius', Number(($event.target as HTMLInputElement).value))"
+            min="1"
+            max="200"
+            step="1"
+            class="w-full"
+          />
+        </div>
+
+        <div class="space-y-1">
+          <div class="flex justify-between text-sm">
+            <TooltipLabel :text="tooltips.wave_elastic_alpha">
+              <label>Elastic Alpha</label>
+            </TooltipLabel>
+            <span class="text-gray-500">{{ localSettings.wave_elastic_alpha.toFixed(2) }}</span>
+          </div>
+          <input
+            type="range"
+            :value="localSettings.wave_elastic_alpha"
+            @input="updateSetting('wave_elastic_alpha', Number(($event.target as HTMLInputElement).value))"
+            min="0"
+            max="1"
+            step="0.05"
+            class="w-full"
+          />
+        </div>
+
+        <div class="space-y-1">
+          <div class="flex justify-between text-sm">
+            <TooltipLabel :text="tooltips.wave_edge_protection">
+              <label>Edge Protection</label>
+            </TooltipLabel>
+            <span class="text-gray-500">{{ localSettings.wave_edge_protection.toFixed(1) }}</span>
+          </div>
+          <input
+            type="range"
+            :value="localSettings.wave_edge_protection"
+            @input="updateSetting('wave_edge_protection', Number(($event.target as HTMLInputElement).value))"
+            min="0"
+            max="50"
+            step="0.5"
+            class="w-full"
+          />
+        </div>
+      </div>
+    </div>
+
+    <div class="space-y-3 border-t pt-3">
+      <button
+        @click="toggleAdvancedCollapse"
+        class="w-full flex items-center justify-between text-xs font-semibold text-gray-500 uppercase hover:text-gray-700"
+      >
+        <span>Advanced</span>
+        <span class="text-gray-400">{{ advancedCollapsed ? '▶' : '▼' }}</span>
+      </button>
+
+      <div v-show="!advancedCollapsed" class="space-y-3">
+    <div class="space-y-1">
           <div class="flex justify-between text-sm">
             <TooltipLabel :text="tooltips.patch_size">
               <label>Patch Size</label>
@@ -178,28 +462,10 @@
               step="64"
               class="w-full border rounded px-2 py-1 text-sm"
             />
-            <p class="text-xs text-gray-400">Max image dimension for DINOv2.</p>
-          </div>
+<p class="text-xs text-gray-400">Max image dimension for DINOv2.</p>
+  </div>
 
-        <div class="space-y-1">
-          <div class="flex justify-between text-sm">
-            <TooltipLabel :text="tooltips.wormhole_threshold">
-              <label>Wormhole Threshold</label>
-            </TooltipLabel>
-            <span class="text-gray-500">{{ localSettings.wormhole_threshold.toFixed(2) }}</span>
-          </div>
-            <input
-              type="range"
-              :value="localSettings.wormhole_threshold"
-              @input="updateSetting('wormhole_threshold', Number(($event.target as HTMLInputElement).value))"
-              min="0"
-              max="1"
-              step="0.01"
-              class="w-full"
-            />
-          </div>
-
-        <div class="space-y-1">
+  <div class="space-y-1">
           <TooltipLabel :text="tooltips.pde_max_dim">
             <label class="text-sm">PDE Max Dim</label>
           </TooltipLabel>
@@ -349,10 +615,20 @@
               step="0.000001"
               class="w-full border rounded px-2 py-1 text-sm"
             />
-          </div>
-        </div>
+  </div>
+  </div>
 
-        <div class="space-y-1">
+  <label class="flex items-center gap-2 text-sm">
+  <input
+  type="checkbox"
+  :checked="localSettings.eigengap_stability_check"
+  @change="updateSetting('eigengap_stability_check', ($event.target as HTMLInputElement).checked)"
+  class="rounded"
+  />
+  <TooltipLabel :text="tooltips.eigengap_stability_check">Eigengap Stability Check</TooltipLabel>
+  </label>
+
+  <div class="space-y-1">
           <div class="flex justify-between text-sm">
             <TooltipLabel :text="tooltips.eigengap_stability_threshold">
               <label>Stability Threshold</label>
@@ -366,9 +642,27 @@
             min="0"
             max="1"
             step="0.05"
-            class="w-full"
-          />
-        </div>
+  class="w-full"
+  />
+  </div>
+
+  <div class="space-y-1">
+  <div class="flex justify-between text-sm">
+  <TooltipLabel :text="tooltips.centroid_collision_threshold">
+    <label>Centroid Collision Threshold</label>
+  </TooltipLabel>
+  <span class="text-gray-500">{{ localSettings.centroid_collision_threshold.toFixed(2) }}</span>
+  </div>
+  <input
+  type="range"
+  :value="localSettings.centroid_collision_threshold"
+  @input="updateSetting('centroid_collision_threshold', Number(($event.target as HTMLInputElement).value))"
+  min="0.5"
+  max="1.0"
+  step="0.01"
+  class="w-full"
+  />
+  </div>
 
         <div class="space-y-1">
           <div class="flex justify-between text-sm">
@@ -388,186 +682,9 @@
           />
         </div>
       </div>
+    </div>
 
-      <div class="space-y-3 border-t pt-3">
-        <h3 class="text-xs font-semibold text-gray-500 uppercase">Refinement</h3>
-
-        <label class="flex items-center gap-2 text-sm">
-          <input
-            type="checkbox"
-            :checked="localSettings.refine_boundaries"
-            @change="updateSetting('refine_boundaries', ($event.target as HTMLInputElement).checked)"
-            class="rounded"
-          />
-          <TooltipLabel :text="tooltips.refine_boundaries">Refine Boundaries</TooltipLabel>
-        </label>
-
-        <div v-if="localSettings.refine_boundaries" class="space-y-3 pl-2 border-l-2 border-gray-200">
-          <div class="space-y-1">
-            <div class="flex justify-between text-sm">
-              <TooltipLabel :text="tooltips.wave_max_iters">
-                <label>Max Iterations</label>
-              </TooltipLabel>
-              <span class="text-gray-500">{{ localSettings.wave_max_iters }}</span>
-            </div>
-            <input
-              type="range"
-              :value="localSettings.wave_max_iters"
-              @input="updateSetting('wave_max_iters', Number(($event.target as HTMLInputElement).value))"
-              min="1"
-              max="100"
-              step="1"
-              class="w-full"
-            />
-          </div>
-
-          <div class="space-y-1">
-            <div class="flex justify-between text-sm">
-              <TooltipLabel :text="tooltips.wave_entry_threshold">
-                <label>Entry Threshold</label>
-              </TooltipLabel>
-              <span class="text-gray-500">{{ localSettings.wave_entry_threshold.toFixed(1) }}</span>
-            </div>
-            <input
-              type="range"
-              :value="localSettings.wave_entry_threshold"
-              @input="updateSetting('wave_entry_threshold', Number(($event.target as HTMLInputElement).value))"
-              min="0.1"
-              max="10"
-              step="0.1"
-              class="w-full"
-            />
-          </div>
-
-          <div class="space-y-1">
-            <div class="flex justify-between text-sm">
-              <TooltipLabel :text="tooltips.wave_min_core_pixels">
-                <label>Min Core Pixels</label>
-              </TooltipLabel>
-              <span class="text-gray-500">{{ localSettings.wave_min_core_pixels }}</span>
-            </div>
-            <input
-              type="range"
-              :value="localSettings.wave_min_core_pixels"
-              @input="updateSetting('wave_min_core_pixels', Number(($event.target as HTMLInputElement).value))"
-              min="10"
-              max="500"
-              step="10"
-              class="w-full"
-            />
-          </div>
-
-          <div class="space-y-1">
-            <div class="flex justify-between text-sm">
-              <TooltipLabel :text="tooltips.wave_min_segment_pixels">
-                <label>Min Segment Pixels</label>
-              </TooltipLabel>
-              <span class="text-gray-500">{{ localSettings.wave_min_segment_pixels }}</span>
-            </div>
-            <input
-              type="range"
-              :value="localSettings.wave_min_segment_pixels"
-              @input="updateSetting('wave_min_segment_pixels', Number(($event.target as HTMLInputElement).value))"
-              min="10"
-              max="1000"
-              step="10"
-              class="w-full"
-            />
-          </div>
-
-          <div class="space-y-1">
-            <div class="flex justify-between text-sm">
-              <TooltipLabel :text="tooltips.wave_erosion_radius">
-                <label>Erosion Radius</label>
-              </TooltipLabel>
-              <span class="text-gray-500">{{ localSettings.wave_erosion_radius }}</span>
-            </div>
-            <input
-              type="range"
-              :value="localSettings.wave_erosion_radius"
-              @input="updateSetting('wave_erosion_radius', Number(($event.target as HTMLInputElement).value))"
-              min="1"
-              max="32"
-              step="1"
-              class="w-full"
-            />
-          </div>
-
-          <div class="space-y-1">
-            <div class="flex justify-between text-sm">
-              <TooltipLabel :text="tooltips.wave_compactness_threshold">
-                <label>Compactness Threshold</label>
-              </TooltipLabel>
-              <span class="text-gray-500">{{ localSettings.wave_compactness_threshold.toFixed(2) }}</span>
-            </div>
-            <input
-              type="range"
-              :value="localSettings.wave_compactness_threshold"
-              @input="updateSetting('wave_compactness_threshold', Number(($event.target as HTMLInputElement).value))"
-              min="0.01"
-              max="0.5"
-              step="0.01"
-              class="w-full"
-            />
-          </div>
-
-          <div class="space-y-1">
-            <div class="flex justify-between text-sm">
-              <TooltipLabel :text="tooltips.wave_sdf_smooth_radius">
-                <label>SDF Smooth Radius</label>
-              </TooltipLabel>
-              <span class="text-gray-500">{{ localSettings.wave_sdf_smooth_radius }}</span>
-            </div>
-            <input
-              type="range"
-              :value="localSettings.wave_sdf_smooth_radius"
-              @input="updateSetting('wave_sdf_smooth_radius', Number(($event.target as HTMLInputElement).value))"
-              min="1"
-              max="200"
-              step="1"
-              class="w-full"
-            />
-          </div>
-
-          <div class="space-y-1">
-            <div class="flex justify-between text-sm">
-              <TooltipLabel :text="tooltips.wave_elastic_alpha">
-                <label>Elastic Alpha</label>
-              </TooltipLabel>
-              <span class="text-gray-500">{{ localSettings.wave_elastic_alpha.toFixed(2) }}</span>
-            </div>
-            <input
-              type="range"
-              :value="localSettings.wave_elastic_alpha"
-              @input="updateSetting('wave_elastic_alpha', Number(($event.target as HTMLInputElement).value))"
-              min="0"
-              max="1"
-              step="0.05"
-              class="w-full"
-            />
-          </div>
-
-          <div class="space-y-1">
-            <div class="flex justify-between text-sm">
-              <TooltipLabel :text="tooltips.wave_edge_protection">
-                <label>Edge Protection</label>
-              </TooltipLabel>
-              <span class="text-gray-500">{{ localSettings.wave_edge_protection.toFixed(1) }}</span>
-            </div>
-            <input
-              type="range"
-              :value="localSettings.wave_edge_protection"
-              @input="updateSetting('wave_edge_protection', Number(($event.target as HTMLInputElement).value))"
-              min="0"
-              max="50"
-              step="0.5"
-              class="w-full"
-            />
-          </div>
-        </div>
-      </div>
-
-      <button
+    <button
           @click="resetToDefaults"
           class="w-full px-3 py-1 text-sm border rounded hover:bg-gray-50"
         >
@@ -606,6 +723,7 @@ const { selectedImage } = storeToRefs(store)
 const { setConfigSectionCollapsed, bboxThreshold, setBboxThreshold } = store
 
 const collapsed = ref(localStorage.getItem('segprob_configSectionCollapsed') === 'true')
+const advancedCollapsed = ref(localStorage.getItem('segprob_advancedSectionCollapsed') !== 'false')
 
 const tooltips: Record<string, string> = {
   auto_k: 'Automatically select the number of segments using the eigengap heuristic.',
@@ -639,7 +757,14 @@ const tooltips: Record<string, string> = {
   wave_compactness_threshold: 'Minimum compactness (4πA/P²) to trigger refinement. Complex shapes (low compactness) are skipped.',
   wave_sdf_smooth_radius: 'Signed distance field smoothing kernel. Higher values smooth larger boundary irregularities.',
   wave_elastic_alpha: 'Blend between original and smoothed geometry. 0.0 = original, 1.0 = fully smoothed.',
-  wave_edge_protection: 'Gradient-based edge protection multiplier. Higher values prevent contraction across sharp edges.',
+    wave_edge_protection: 'Gradient-based edge protection multiplier. Higher values prevent contraction across sharp edges.',
+    eigengap_stability_check: 'Enable stability verification for K estimation. Disable to skip the collision check and allow more segments.',
+    centroid_collision_threshold: 'Maximum cosine similarity between cluster centroids before rejecting K. Higher (0.90+) allows similar clusters; lower (0.70-) forces separation.',
+    merge_use_diffusion: 'Use diffusion distance as a second opinion for merging. Helps catch over-segmentation when cosine similarity is borderline.',
+    merge_diffusion_threshold: 'Maximum diffusion distance to merge segments. Lower values (0.1-0.2) are conservative; higher (0.4-0.5) merge more aggressively.',
+    merge_diffusion_cosine_floor: 'Minimum cosine similarity to consider diffusion merge. Pairs below this are never merged, even with low diffusion distance.',
+    merge_diffusion_t: 'Diffusion time parameter. Higher values (3-4) consider longer-range connectivity; lower (1-2) focuses on local structure.',
+    merge_diffusion_eig_floor: 'Eigenvalue noise floor for diffusion. Eigenvectors below this threshold are discarded as noise.',
 }
 
 const defaultSettings: SegmentationSettings = {
@@ -677,6 +802,13 @@ const defaultSettings: SegmentationSettings = {
   wave_sdf_smooth_radius: 60,
   wave_elastic_alpha: 0.6,
   wave_edge_protection: 8.0,
+  eigengap_stability_check: true,
+  centroid_collision_threshold: 0.85,
+  merge_use_diffusion: true,
+  merge_diffusion_threshold: 0.30,
+  merge_diffusion_cosine_floor: 0.55,
+  merge_diffusion_t: 2,
+  merge_diffusion_eig_floor: 0.01,
 }
 
 const localSettings = ref<SegmentationSettings>({ ...defaultSettings })
@@ -742,5 +874,10 @@ async function resetToDefaults() {
 function toggle() {
   collapsed.value = !collapsed.value
   setConfigSectionCollapsed(collapsed.value)
+}
+
+function toggleAdvancedCollapse() {
+  advancedCollapsed.value = !advancedCollapsed.value
+  localStorage.setItem('segprob_advancedSectionCollapsed', String(advancedCollapsed.value))
 }
 </script>

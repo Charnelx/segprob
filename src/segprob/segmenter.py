@@ -23,7 +23,7 @@ class ProbabilisticSegmenter:
 
     def segment(self, image: np.ndarray) -> tuple[np.ndarray, list[Metric]]:
         patches = self.extractor.extract(image)
-        patch_labels, dynamic_K = self.clusterer.cluster(patches)
+        patch_labels, dynamic_K, eigenvectors, eigenvalues = self.clusterer.cluster(patches)
 
         logger.debug(
             "spectral clustering: dynamic_K=%s, patch_labels unique=%s",
@@ -89,7 +89,9 @@ class ProbabilisticSegmenter:
         )
 
         # 4. Final global semantic merge.
-        label_map_t = self._merge_semantic_regions_globally_torch(label_map_t, patches)
+        label_map_t = self._merge_semantic_regions_globally_torch(
+            label_map_t, patches, eigenvectors, eigenvalues
+        )
 
         logger.debug(
             "after merge: label_map unique=%s", torch.unique(label_map_t).tolist()
@@ -567,10 +569,108 @@ class ProbabilisticSegmenter:
 
         return torch.from_numpy(label_map).to(self.device)
 
+    def _diffusion_distance_matrix(
+        self,
+        eigenvectors: Tensor,
+        eigenvalues: Tensor,
+        segment_patch_indices: dict[int, Tensor],
+        unique_labels_list: list[int],
+        t: int,
+    ) -> dict[tuple[int, int], float]:
+        """
+        Computes pairwise diffusion distances between segments.
+
+        Diffusion distance at time t between two points i, j is:
+            D_t(i,j)^2 = sum_k  lambda_k^(2t) * (phi_k(i) - phi_k(j))^2
+
+        Here we extend this to segment-level by replacing per-point embeddings
+        with per-segment mean diffusion embeddings:
+            psi_k(seg) = mean over patches p in seg of  lambda_k^t * phi_k(p)
+
+        Then:
+            D_t(seg_a, seg_b)^2 = || psi(seg_a) - psi(seg_b) ||^2
+
+        Only eigenvalues above a noise floor are included. Negative eigenvalues
+        (which arise from numerical noise in eigh) are clamped to zero before
+        raising to power 2t to avoid NaN.
+
+        Returns a dict keyed by sorted (label_a, label_b) tuples.
+        """
+        # Use all eigenvectors — diffusion distance benefits from the full spectrum.
+        # Clamp negative eigenvalues to zero (numerical noise from eigh on nearly
+        # PSD matrices). Eigenvalues are in ascending order from eigh.
+        lam = torch.clamp(eigenvalues, min=0.0)  # (N_eigs,)
+
+        # Noise floor: discard eigenvectors whose eigenvalue is below 1% of max.
+        # These carry no coherent signal and amplify numerical noise.
+        lam_max = lam.max().item()
+        noise_floor = getattr(self.config, "merge_diffusion_eig_floor", 0.01)
+        valid = lam >= (noise_floor * lam_max)
+
+        lam_valid = lam[valid]          # (n_valid,)
+        evec_valid = eigenvectors[:, valid]  # (N_patches, n_valid)
+
+        # Weights: lambda^t (we square the whole embedding difference so this
+        # gives lambda^(2t) in the distance, matching the formula).
+        weights = lam_valid ** t         # (n_valid,)
+
+        # Weighted diffusion embedding for each patch: phi_k(p) * lambda_k^t
+        # Shape: (N_patches, n_valid)
+        diffusion_emb = evec_valid * weights.unsqueeze(0)
+
+        # Compute mean diffusion embedding per segment
+        seg_embs: dict[int, Tensor] = {}
+        for label, patch_idx in segment_patch_indices.items():
+            if patch_idx.numel() == 0:
+                continue
+            seg_embs[label] = diffusion_emb[patch_idx].mean(dim=0)  # (n_valid,)
+
+        # Pairwise L2 distances between segment embeddings
+        dist_map: dict[tuple[int, int], float] = {}
+        labels_with_emb = [l for l in unique_labels_list if l in seg_embs]
+
+        for i, la in enumerate(labels_with_emb):
+            for lb in labels_with_emb[i + 1:]:
+                diff = seg_embs[la] - seg_embs[lb]
+                dist = torch.sqrt((diff * diff).sum()).item()
+                dist_map[(la, lb)] = dist
+
+        return dist_map
+
     def _merge_semantic_regions_globally_torch(
-        self, label_map: Tensor, patches: Tensor
+        self,
+        label_map: Tensor,
+        patches: Tensor,
+        eigenvectors: Tensor,
+        eigenvalues: Tensor,
     ) -> Tensor:
-        threshold = getattr(self.config, "merge_threshold", 0.90)
+        """
+        Two-stage merge:
+
+        Stage 1 (cosine gate — unchanged behaviour):
+            Merge adjacent segment pairs whose DINO centroid cosine similarity
+            exceeds merge_threshold. This is the existing logic.
+
+        Stage 2 (diffusion distance relaxation):
+            For adjacent pairs whose cosine similarity falls in the range
+            [merge_diffusion_cosine_floor, merge_threshold), consult diffusion
+            distance as a second opinion. If diffusion distance is below
+            merge_diffusion_threshold, merge.
+
+            Pairs below merge_diffusion_cosine_floor are not considered even
+            by diffusion — the features are too dissimilar to risk a merge.
+
+        This catches over-segmentation where intra-object cosine similarity
+        is 0.58-0.71: too low for the cosine gate, but the fragments
+        are well-connected through intermediate patches in the affinity graph,
+        producing a small diffusion distance.
+        """
+        cosine_threshold = getattr(self.config, "merge_threshold", 0.90)
+        diffusion_cosine_floor = getattr(self.config, "merge_diffusion_cosine_floor", 0.55)
+        diffusion_threshold = getattr(self.config, "merge_diffusion_threshold", 0.30)
+        diffusion_t = int(getattr(self.config, "merge_diffusion_t", 2))
+        use_diffusion = getattr(self.config, "merge_use_diffusion", True)
+
         h_p, w_p, c = patches.shape
 
         small_labels = (
@@ -585,14 +685,74 @@ class ProbabilisticSegmenter:
         )
 
         unique_labels = torch.unique(label_map).cpu().numpy()
+        unique_labels_list = [int(k) for k in unique_labels]
         centroids: dict[int, Tensor] = {}
 
-        for k in unique_labels:
-            mask_t = small_labels == k
-            if mask_t.any():
-                centroids[int(k)] = F.normalize(patches[mask_t].mean(dim=0), p=2, dim=0)
+        # Map each segment label to the flat patch indices it occupies.
+        # Used for both centroid computation and diffusion embedding lookup.
+        segment_patch_indices: dict[int, Tensor] = {}
+        flat_small_labels = small_labels.flatten()  # (N_patches,)
 
-        parent = {int(k): int(k) for k in unique_labels}
+        for k in unique_labels_list:
+            idx = torch.nonzero(flat_small_labels == k, as_tuple=False).squeeze(1)
+            segment_patch_indices[k] = idx
+            if idx.numel() > 0:
+                centroids[k] = F.normalize(
+                    patches.view(-1, c)[idx].mean(dim=0), p=2, dim=0
+                )
+
+        # Find all adjacent segment pairs from pixel-resolution label map
+        shift_x = label_map[:, :-1] != label_map[:, 1:]
+        pairs_x = torch.stack(
+            [label_map[:, :-1][shift_x], label_map[:, 1:][shift_x]], dim=1
+        )
+        shift_y = label_map[:-1, :] != label_map[1:, :]
+        pairs_y = torch.stack(
+            [label_map[:-1, :][shift_y], label_map[1:, :][shift_y]], dim=1
+        )
+        pairs = torch.cat([pairs_x, pairs_y], dim=0)
+
+        if pairs.shape[0] == 0:
+            return label_map
+
+        unique_pairs = (
+            torch.unique(torch.sort(pairs, dim=1)[0], dim=0).cpu().numpy()
+        )
+
+        # Identify which pairs fall in the diffusion consultation zone before
+        # computing the distance matrix — avoids paying for diffusion when it
+        # won't be used (e.g. all pairs already decided by cosine gate).
+        diffusion_candidates: list[tuple[int, int]] = []
+        cosine_merge_pairs: list[tuple[int, int]] = []
+
+        for k1, k2 in unique_pairs:
+            k1, k2 = int(k1), int(k2)
+            if k1 not in centroids or k2 not in centroids:
+                continue
+            sim = torch.dot(centroids[k1], centroids[k2]).item()
+            if sim >= cosine_threshold:
+                cosine_merge_pairs.append((k1, k2))
+            elif use_diffusion and sim >= diffusion_cosine_floor:
+                diffusion_candidates.append((k1, k2))
+
+        logger.debug(
+            "merge: cosine_merges=%d, diffusion_candidates=%d",
+            len(cosine_merge_pairs),
+            len(diffusion_candidates),
+        )
+
+        # Compute diffusion distances only if there are candidates
+        diff_dist_map: dict[tuple[int, int], float] = {}
+        if diffusion_candidates:
+            diff_dist_map = self._diffusion_distance_matrix(
+                eigenvectors,
+                eigenvalues,
+                segment_patch_indices,
+                unique_labels_list,
+                diffusion_t,
+            )
+
+        parent = {k: k for k in unique_labels_list}
 
         def union(i: int, j: int) -> None:
             ri = self._find_iterative(parent, i)
@@ -603,33 +763,35 @@ class ProbabilisticSegmenter:
                 else:
                     parent[ri] = rj
 
-        shift_x = label_map[:, :-1] != label_map[:, 1:]
-        pairs_x = torch.stack(
-            [label_map[:, :-1][shift_x], label_map[:, 1:][shift_x]], dim=1
-        )
-        shift_y = label_map[:-1, :] != label_map[1:, :]
-        pairs_y = torch.stack(
-            [label_map[:-1, :][shift_y], label_map[1:, :][shift_y]], dim=1
-        )
+        # Stage 1: cosine merges
+        for k1, k2 in cosine_merge_pairs:
+            union(k1, k2)
 
-        pairs = torch.cat([pairs_x, pairs_y], dim=0)
+        # Stage 2: diffusion merges
+        diffusion_merge_count = 0
+        for k1, k2 in diffusion_candidates:
+            key = (min(k1, k2), max(k1, k2))
+            dist = diff_dist_map.get(key, float("inf"))
+            if dist < diffusion_threshold:
+                union(k1, k2)
+                diffusion_merge_count += 1
+                logger.debug(
+                    "diffusion merge: labels (%d, %d), cosine=%.3f, diffusion_dist=%.4f",
+                    k1,
+                    k2,
+                    torch.dot(centroids[k1], centroids[k2]).item(),
+                    dist,
+                )
 
-        if pairs.shape[0] > 0:
-            unique_pairs = (
-                torch.unique(torch.sort(pairs, dim=1)[0], dim=0).cpu().numpy()
-            )
-            for k1, k2 in unique_pairs:
-                if k1 in centroids and k2 in centroids:
-                    if torch.dot(centroids[k1], centroids[k2]).item() > threshold:
-                        union(k1, k2)
+        logger.debug("merge: diffusion_merges_executed=%d", diffusion_merge_count)
 
         mapping_changed = False
         new_label_map = label_map.clone()
 
-        for k in unique_labels:
-            root_k = self._find_iterative(parent, int(k))
+        for k in unique_labels_list:
+            root_k = self._find_iterative(parent, k)
             new_label_map[label_map == k] = root_k
-            if root_k != int(k):
+            if root_k != k:
                 mapping_changed = True
 
         if mapping_changed:

@@ -33,6 +33,13 @@ export interface SegmentationSettings {
   wave_sdf_smooth_radius: number
   wave_elastic_alpha: number
   wave_edge_protection: number
+  eigengap_stability_check: boolean
+  centroid_collision_threshold: number
+  merge_use_diffusion: boolean
+  merge_diffusion_threshold: number
+  merge_diffusion_cosine_floor: number
+  merge_diffusion_t: number
+  merge_diffusion_eig_floor: number
 }
 
 export interface Project {
