@@ -40,3 +40,9 @@ class SegmentationConfig:
     wave_sdf_smooth_radius: int = 60
     wave_elastic_alpha: float = 0.6
     wave_edge_protection: float = 8.0
+    merge_use_diffusion: bool = True
+    merge_diffusion_threshold: float = 0.30
+    merge_diffusion_cosine_floor: float = 0.55
+    merge_diffusion_t: int = 2
+    merge_diffusion_eig_floor: float = 0.01
+    centroid_collision_threshold: float = 0.85

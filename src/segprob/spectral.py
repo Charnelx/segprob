@@ -11,7 +11,16 @@ class SpectralClusterer:
     def __init__(self, config: SegmentationConfig) -> None:
         self.config = config
 
-    def cluster(self, patches: Tensor) -> tuple[Tensor, int]:
+    def cluster(self, patches: Tensor) -> tuple[Tensor, int, Tensor, Tensor]:
+        """
+        Returns:
+            labels:       (h, w) int patch-level cluster assignments
+            dynamic_K:    number of clusters chosen
+            eigenvectors: (N, N_extracted) full eigenvector matrix of W_norm,
+                          columns in ascending eigenvalue order — used downstream
+                          for diffusion distance computation
+            vals:         (N_extracted,) corresponding eigenvalues
+        """
         h, w, c = patches.shape
         N = h * w
         X = patches.view(N, c)
@@ -39,7 +48,7 @@ class SpectralClusterer:
         V = F.normalize(V, p=2, dim=1)
 
         labels = self._kmeans(V, dynamic_K)
-        return labels.view(h, w), dynamic_K
+        return labels.view(h, w), dynamic_K, eigenvectors, vals
 
     def _estimate_k_auto(self, vals: Tensor, eigenvectors: Tensor) -> int:
         max_search = getattr(self.config, "auto_max_objects", 12)
