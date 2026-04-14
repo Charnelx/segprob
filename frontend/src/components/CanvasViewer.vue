@@ -374,9 +374,6 @@ function updateBboxes() {
 
 function fullRecolorize() {
   if (!maskData.value || !maskColorCtx.value) return
-  // DEBUG
-  const uniqueVals = new Set(maskData.value)
-  console.debug(`[DEBUG fullRecolorize] numSegments=${numSegments.value}, maskData.length=${maskData.value.length}, unique_values=[${[...uniqueVals].sort((a,b)=>a-b).join(', ')}]`)
   const imageData = colorizeMask(maskData.value, maskWidth.value, maskHeight.value, numSegments.value)
   maskColorCtx.value.putImageData(imageData, 0, 0)
   maskVersion.value++
@@ -608,13 +605,10 @@ function handleStageMouseDown(e: any) {
     return
   }
 
-  if (tool === 'brush') {
-    const uniqueVals = maskData.value ? new Set(maskData.value) : new Set()
-    console.debug(`[DEBUG brush] click - maskData=${maskData.value ? 'loaded' : 'NULL'}, selectedSegmentId=${selectedSegmentId.value}, numSegments=${numSegments.value}, unique_in_mask=[${[...uniqueVals].sort((a,b)=>a-b).join(',')}], maskDimensions=${maskWidth.value}x${maskHeight.value}`)
-    if (!maskData.value || !selectedSegmentId.value) {
-      console.debug(`[DEBUG brush] BLOCKED: maskData=${!!maskData.value}, selectedSegmentId=${selectedSegmentId.value}`)
-      return
-    }
+if (tool === 'brush') {
+  if (!maskData.value || !selectedSegmentId.value) {
+    return
+  }
     isBrushDrawing.value = true
     const imgPos = getImagePixel(pos.x, pos.y)
     if (!imgPos) return
@@ -629,23 +623,12 @@ function handleStageMouseDown(e: any) {
     return
   }
 
-  if (tool === 'pipette') {
-    if (!maskData.value) {
-      console.debug('[DEBUG pipette] BLOCKED: maskData is null')
-      return
-    }
-    const imgPos = getImagePixel(pos.x, pos.y)
-    if (!imgPos) {
-      console.debug('[DEBUG pipette] BLOCKED: imgPos is null (out of bounds?)', { stageX: pos.x, stageY: pos.y })
-      return
-    }
-    const segId = getSegmentIdAtPixel(imgPos.x, imgPos.y)
-    const uniqueVals = new Set(maskData.value)
-    console.debug(`[DEBUG pipette] click at stage(${pos.x.toFixed(0)}, ${pos.y.toFixed(0)}) -> image(${imgPos.x}, ${imgPos.y}) -> segId=${segId}, numSegments=${numSegments.value}, unique_in_mask=[${[...uniqueVals].sort((a,b)=>a-b).join(',')}], maskDimensions=${maskWidth.value}x${maskHeight.value}`)
-    if (segId === 0) {
-      console.debug('[DEBUG pipette] BLOCKED: segId is 0 (background)')
-      return
-    }
+if (tool === 'pipette') {
+  if (!maskData.value) return
+  const imgPos = getImagePixel(pos.x, pos.y)
+  if (!imgPos) return
+  const segId = getSegmentIdAtPixel(imgPos.x, imgPos.y)
+  if (segId === 0) return
     store.selectedSegmentId = segId
     updateHighlight(segId)
     return
@@ -871,17 +854,15 @@ async function loadSegmentationResult() {
     segmentationResult.value = result
 
     if (result) {
-      console.debug(`[DEBUG loadSegmentationResult] activeTool='${activeTool.value}', will call ${activeTool.value !== 'none' ? 'loadMaskForEditing' : 'loadServerColorizedMask'}`)
       if (activeTool.value !== 'none') {
         await loadMaskForEditing()
       } else {
         await loadServerColorizedMask()
       }
-      console.debug(`[DEBUG loadSegmentationResult] after loading: maskData=${maskData.value ? 'loaded' : 'NULL'}, numSegments=${numSegments.value}`)
 
-      if (!wasPreviouslyLoaded && viewMode.value === 'original' && !bboxForcedOriginal.value) {
-        store.setViewMode('mask')
-      }
+if (!wasPreviouslyLoaded && viewMode.value === 'original' && !bboxForcedOriginal.value) {
+  store.setViewMode('mask')
+}
     }
   } catch (e) {
     console.error('Failed to load segmentation result:', e)
@@ -947,16 +928,13 @@ async function loadServerColorizedMask() {
     layer?.batchDraw()
   }
 
-// Load raw mask data for pipette/selection tools (skip if labels/scores shown - they render from backend)
-    const needsRawData = !showSegmentIds.value && !showSimilarityScores.value && !showBboxes.value
-    if (needsRawData) {
-      console.debug('[DEBUG loadServerColorizedMask] loading mask data for editing...')
-      await loadMaskForEditing()
-      console.debug(`[DEBUG loadServerColorizedMask] after loadMaskForEditing: maskData=${maskData.value ? 'loaded' : 'NULL'}, numSegments=${numSegments.value}, maskDimensions=${maskWidth.value}x${maskHeight.value}`)
-    } else {
-      console.debug('[DEBUG loadServerColorizedMask] skipping raw data load (labels/scores shown from backend)')
-    }
+// Load raw mask data for pipette/selection tools (skip for boundary view and if labels/scores shown)
+  // Boundary view shows edge lines from server, not colorized mask
+  const needsRawData = viewMode.value !== 'boundary' && !showSegmentIds.value && !showSimilarityScores.value && !showBboxes.value
+  if (needsRawData) {
+    await loadMaskForEditing()
   }
+}
 
 function updateContainerSize() {
   if (containerRef.value) {
@@ -1002,9 +980,9 @@ watch(selectedImageId, async (newId, oldId) => {
 })
 
 watch(selectedImageId, () => {
-  if (selectedImage.value && !availableViewModes.value.includes(viewMode.value)) {
-    store.setViewMode('original')
-  }
+if (selectedImage.value && !availableViewModes.value.includes(viewMode.value)) {
+  store.setViewMode('original')
+}
 })
 
 watch(() => selectedImage.value?.updated_at, async () => {
@@ -1060,15 +1038,12 @@ watch(showSimilarityScores, async () => {
   })
 
 watch(activeTool, async (newTool) => {
-    console.debug(`[DEBUG activeTool] changed to '${newTool}', maskData=${maskData.value ? 'loaded' : 'NULL'}, numSegments=${numSegments.value}, maskDimensions=${maskWidth.value}x${maskHeight.value}`)
-    if (newTool !== 'none' && viewMode.value === 'original') {
-      store.setViewMode('mask')
-    }
-    if (newTool !== 'none' && selectedImage.value?.status === 'completed') {
-      console.debug('[DEBUG activeTool] loading mask data for editing...')
-      await loadMaskForEditing()
-      console.debug(`[DEBUG activeTool] after loadMaskForEditing: maskData=${maskData.value ? 'loaded' : 'NULL'}, numSegments=${numSegments.value}, maskDimensions=${maskWidth.value}x${maskHeight.value}`)
-    }
+  if (newTool !== 'none' && viewMode.value === 'original') {
+    store.setViewMode('mask')
+  }
+  if (newTool !== 'none' && selectedImage.value?.status === 'completed') {
+    await loadMaskForEditing()
+  }
     if (newTool === 'none') {
       highlightCanvasEl.value = null
       highlightCtx.value = null
@@ -1115,19 +1090,19 @@ watch(maskData, () => {
 watch(showBboxes, async (enabled) => {
     if (enabled) {
       userManuallyChangedViewMode.value = false
-      if (viewMode.value !== 'original') {
-        previousViewMode.value = viewMode.value as ViewMode
-        bboxForcedOriginal.value = true
-        viewMode.value = 'original'
-      } else {
+if (viewMode.value !== 'original') {
+  previousViewMode.value = viewMode.value as ViewMode
+  bboxForcedOriginal.value = true
+  viewMode.value = 'original'
+} else {
         bboxForcedOriginal.value = false
       }
     } else {
       bboxCanvasEl.value = null
-      const restoreMode = userManuallyChangedViewMode.value && previousViewMode.value
-        ? previousViewMode.value
-        : (previousViewMode.value && previousViewMode.value !== 'original' ? previousViewMode.value : 'mask')
-      viewMode.value = restoreMode
+const restoreMode = userManuallyChangedViewMode.value && previousViewMode.value
+    ? previousViewMode.value
+    : (previousViewMode.value && previousViewMode.value !== 'original' ? previousViewMode.value : 'mask')
+  viewMode.value = restoreMode
       previousViewMode.value = null
       bboxForcedOriginal.value = false
       userManuallyChangedViewMode.value = false

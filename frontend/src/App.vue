@@ -5,11 +5,12 @@
       <Toolbar v-if="selectedProject" />
       <div class="flex-1 flex overflow-hidden relative">
         <CanvasViewer v-if="selectedImage" />
-        <div v-else class="flex-1 flex items-center justify-center text-gray-400">
-          Select an image to view
-        </div>
-        <BrushToolbar v-if="activeTool === 'brush'" />
-      </div>
+<div v-else class="flex-1 flex items-center justify-center text-gray-400">
+      Select an image to view
+    </div>
+    <BrushToolbar v-if="activeTool === 'brush'" />
+    <ViewModePanel v-if="selectedProject" />
+  </div>
       <FilmStrip
         v-if="selectedProject"
         @select="selectImage($event)"
@@ -43,6 +44,7 @@ import FilmStrip from '@/components/FilmStrip.vue'
 import CanvasViewer from '@/components/CanvasViewer.vue'
 import Toolbar from '@/components/Toolbar.vue'
 import BrushToolbar from '@/components/BrushToolbar.vue'
+import ViewModePanel from '@/components/ViewModePanel.vue'
 import ImagePreviewModal from '@/components/ImagePreviewModal.vue'
 import BatchSegmentModal from '@/components/modals/BatchSegmentModal.vue'
 import ConfirmDiscardModal from '@/components/modals/ConfirmDiscardModal.vue'
