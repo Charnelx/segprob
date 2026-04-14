@@ -18,28 +18,23 @@ class WebSocketClient {
   connect(imageId: string): void {
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
     const wsUrl = `${protocol}//${window.location.host}/api/v1/ws/segment/${imageId}`
-    console.log('DEBUG: WebSocket connecting to', wsUrl)
 
     this.ws = new WebSocket(wsUrl)
 
     this.ws.onopen = () => {
-      console.log('DEBUG: WebSocket connection opened')
       if (this.pendingMessage) {
-        console.log('DEBUG: Sending pending message')
         this.ws?.send(JSON.stringify(this.pendingMessage))
         this.pendingMessage = null
       }
     }
 
     this.ws.onmessage = (event) => {
-      console.log('DEBUG: WebSocket message received:', event.data)
       const message = JSON.parse(event.data) as WebSocketMessage
       const handlers = this.handlers.get(message.type) || []
       handlers.forEach(handler => handler(message))
     }
 
     this.ws.onclose = () => {
-      console.log('DEBUG: WebSocket connection closed')
       if (this.reconnectAttempts < this.maxReconnectAttempts) {
         this.reconnectAttempts++
         setTimeout(() => this.connect(imageId), 1000 * this.reconnectAttempts)
@@ -47,7 +42,7 @@ class WebSocketClient {
     }
 
     this.ws.onerror = (error) => {
-      console.error('DEBUG: WebSocket error:', error)
+      console.error('WebSocket error:', error)
     }
   }
 
@@ -67,24 +62,21 @@ class WebSocketClient {
   }
 
   send(data: object): void {
-    console.log('DEBUG: WebSocket send called with:', data)
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
-      console.log('DEBUG: WebSocket sending message')
       this.ws.send(JSON.stringify(data))
     } else {
-      console.log('DEBUG: WebSocket not ready (readyState:', this.ws?.readyState + '), queuing message')
       this.pendingMessage = data
     }
   }
 
-    close(): void {
-        if (this.ws) {
-            this.ws.close()
-            this.ws = null
-        }
-        this.handlers.clear()
-        this.reconnectAttempts = 0
+  close(): void {
+    if (this.ws) {
+      this.ws.close()
+      this.ws = null
     }
+    this.handlers.clear()
+    this.reconnectAttempts = 0
+  }
 }
 
 export const wsClient = new WebSocketClient()

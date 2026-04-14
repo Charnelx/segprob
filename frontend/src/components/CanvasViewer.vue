@@ -374,9 +374,6 @@ function updateBboxes() {
 
 function fullRecolorize() {
   if (!maskData.value || !maskColorCtx.value) return
-  // DEBUG
-  const uniqueVals = new Set(maskData.value)
-  console.log(`[DEBUG fullRecolorize] numSegments=${numSegments.value}, maskData.length=${maskData.value.length}, unique_values=[${[...uniqueVals].sort((a,b)=>a-b).join(', ')}]`)
   const imageData = colorizeMask(maskData.value, maskWidth.value, maskHeight.value, numSegments.value)
   maskColorCtx.value.putImageData(imageData, 0, 0)
   maskVersion.value++
@@ -608,13 +605,10 @@ function handleStageMouseDown(e: any) {
     return
   }
 
-  if (tool === 'brush') {
-    const uniqueVals = maskData.value ? new Set(maskData.value) : new Set()
-    console.log(`[DEBUG brush] click - maskData=${maskData.value ? 'loaded' : 'NULL'}, selectedSegmentId=${selectedSegmentId.value}, numSegments=${numSegments.value}, unique_in_mask=[${[...uniqueVals].sort((a,b)=>a-b).join(',')}], maskDimensions=${maskWidth.value}x${maskHeight.value}`)
-    if (!maskData.value || !selectedSegmentId.value) {
-      console.log(`[DEBUG brush] BLOCKED: maskData=${!!maskData.value}, selectedSegmentId=${selectedSegmentId.value}`)
-      return
-    }
+if (tool === 'brush') {
+  if (!maskData.value || !selectedSegmentId.value) {
+    return
+  }
     isBrushDrawing.value = true
     const imgPos = getImagePixel(pos.x, pos.y)
     if (!imgPos) return
@@ -629,23 +623,12 @@ function handleStageMouseDown(e: any) {
     return
   }
 
-  if (tool === 'pipette') {
-    if (!maskData.value) {
-      console.log('[DEBUG pipette] BLOCKED: maskData is null')
-      return
-    }
-    const imgPos = getImagePixel(pos.x, pos.y)
-    if (!imgPos) {
-      console.log('[DEBUG pipette] BLOCKED: imgPos is null (out of bounds?)', { stageX: pos.x, stageY: pos.y })
-      return
-    }
-    const segId = getSegmentIdAtPixel(imgPos.x, imgPos.y)
-    const uniqueVals = new Set(maskData.value)
-    console.log(`[DEBUG pipette] click at stage(${pos.x.toFixed(0)}, ${pos.y.toFixed(0)}) -> image(${imgPos.x}, ${imgPos.y}) -> segId=${segId}, numSegments=${numSegments.value}, unique_in_mask=[${[...uniqueVals].sort((a,b)=>a-b).join(',')}], maskDimensions=${maskWidth.value}x${maskHeight.value}`)
-    if (segId === 0) {
-      console.log('[DEBUG pipette] BLOCKED: segId is 0 (background)')
-      return
-    }
+if (tool === 'pipette') {
+  if (!maskData.value) return
+  const imgPos = getImagePixel(pos.x, pos.y)
+  if (!imgPos) return
+  const segId = getSegmentIdAtPixel(imgPos.x, imgPos.y)
+  if (segId === 0) return
     store.selectedSegmentId = segId
     updateHighlight(segId)
     return
@@ -871,16 +854,13 @@ async function loadSegmentationResult() {
     segmentationResult.value = result
 
     if (result) {
-      console.log(`[DEBUG loadSegmentationResult] activeTool='${activeTool.value}', will call ${activeTool.value !== 'none' ? 'loadMaskForEditing' : 'loadServerColorizedMask'}`)
       if (activeTool.value !== 'none') {
         await loadMaskForEditing()
       } else {
         await loadServerColorizedMask()
       }
-      console.log(`[DEBUG loadSegmentationResult] after loading: maskData=${maskData.value ? 'loaded' : 'NULL'}, numSegments=${numSegments.value}`)
 
 if (!wasPreviouslyLoaded && viewMode.value === 'original' && !bboxForcedOriginal.value) {
-  console.log('[loadSegmentationResult] auto-switching to mask')
   store.setViewMode('mask')
 }
     }
@@ -952,11 +932,7 @@ async function loadServerColorizedMask() {
   // Boundary view shows edge lines from server, not colorized mask
   const needsRawData = viewMode.value !== 'boundary' && !showSegmentIds.value && !showSimilarityScores.value && !showBboxes.value
   if (needsRawData) {
-    console.log('[DEBUG loadServerColorizedMask] loading mask data for editing...')
     await loadMaskForEditing()
-    console.log(`[DEBUG loadServerColorizedMask] after loadMaskForEditing: maskData=${maskData.value ? 'loaded' : 'NULL'}, numSegments=${numSegments.value}, maskDimensions=${maskWidth.value}x${maskHeight.value}`)
-  } else {
-    console.log('[DEBUG loadServerColorizedMask] skipping raw data load (boundary view or labels/scores shown)')
   }
 }
 
@@ -1005,7 +981,6 @@ watch(selectedImageId, async (newId, oldId) => {
 
 watch(selectedImageId, () => {
 if (selectedImage.value && !availableViewModes.value.includes(viewMode.value)) {
-  console.log('[selectedImageId watcher] viewMode not available, switching to original')
   store.setViewMode('original')
 }
 })
@@ -1063,16 +1038,12 @@ watch(showSimilarityScores, async () => {
   })
 
 watch(activeTool, async (newTool) => {
-    console.log(`[DEBUG activeTool] changed to '${newTool}', maskData=${maskData.value ? 'loaded' : 'NULL'}, numSegments=${numSegments.value}, maskDimensions=${maskWidth.value}x${maskHeight.value}`)
-if (newTool !== 'none' && viewMode.value === 'original') {
-  console.log('[activeTool watcher] switching from original to mask')
-  store.setViewMode('mask')
-}
-    if (newTool !== 'none' && selectedImage.value?.status === 'completed') {
-      console.log('[DEBUG activeTool] loading mask data for editing...')
-      await loadMaskForEditing()
-      console.log(`[DEBUG activeTool] after loadMaskForEditing: maskData=${maskData.value ? 'loaded' : 'NULL'}, numSegments=${numSegments.value}, maskDimensions=${maskWidth.value}x${maskHeight.value}`)
-    }
+  if (newTool !== 'none' && viewMode.value === 'original') {
+    store.setViewMode('mask')
+  }
+  if (newTool !== 'none' && selectedImage.value?.status === 'completed') {
+    await loadMaskForEditing()
+  }
     if (newTool === 'none') {
       highlightCanvasEl.value = null
       highlightCtx.value = null
@@ -1122,7 +1093,6 @@ watch(showBboxes, async (enabled) => {
 if (viewMode.value !== 'original') {
   previousViewMode.value = viewMode.value as ViewMode
   bboxForcedOriginal.value = true
-  console.log('[showBboxes watcher] setting viewMode to original')
   viewMode.value = 'original'
 } else {
         bboxForcedOriginal.value = false
@@ -1132,7 +1102,6 @@ if (viewMode.value !== 'original') {
 const restoreMode = userManuallyChangedViewMode.value && previousViewMode.value
     ? previousViewMode.value
     : (previousViewMode.value && previousViewMode.value !== 'original' ? previousViewMode.value : 'mask')
-  console.log('[showBboxes disabled] setting viewMode to', restoreMode)
   viewMode.value = restoreMode
       previousViewMode.value = null
       bboxForcedOriginal.value = false

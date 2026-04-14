@@ -182,15 +182,11 @@ async function loadProjects() {
 
       const decoded = decodeMaskFromPng(imageData)
       maskData.value = decoded.maskData
-      maskWidth.value = decoded.width
-      maskHeight.value = decoded.height
-      numSegments.value = decoded.numSegments
+maskWidth.value = decoded.width
+  maskHeight.value = decoded.height
+  numSegments.value = decoded.numSegments
 
-      // DEBUG: Log mask decoding
-      const uniqueVals = new Set(decoded.maskData)
-      console.log(`[DEBUG loadMaskData] width=${decoded.width}, height=${decoded.height}, numSegments=${decoded.numSegments}, unique_values=[${[...uniqueVals].sort((a,b)=>a-b).join(', ')}]`)
-
-      return imageData
+  return imageData
     } catch (e) {
       console.error('Failed to load mask data:', e)
       return null
@@ -223,7 +219,6 @@ await api.saveMask(imageId, file)
   redoStack.value = []
   isDirty.value = false
   activeTool.value = 'none'
-  console.log('[saveMask] setting viewMode to mask')
   viewMode.value = 'mask'
 }
 
@@ -408,16 +403,14 @@ await api.saveMask(imageId, file)
     wsClient.connect(imageId)
 
     return new Promise<{ duration_seconds: number; num_segments: number }>((resolve, reject) => {
-      const onComplete = async (msg: any) => {
-        if (msg.image_id === imageId) {
-          console.log(`[DEBUG wsComplete] received num_segments=${msg.num_segments}`)
-          wsClient.off('complete', onComplete)
+const onComplete = async (msg: any) => {
+    if (msg.image_id === imageId) {
+      wsClient.off('complete', onComplete)
           wsClient.off('error', onError)
 const idx = images.value.findIndex(i => i.id === imageId)
   if (idx !== -1) {
     images.value[idx] = { ...images.value[idx], status: 'completed', has_mask: true, updated_at: new Date().toISOString() }
   }
-  console.log('[segmentImage complete] setting viewMode to mask')
   viewMode.value = 'mask'
           resolve({
             duration_seconds: msg.duration_seconds,
@@ -494,8 +487,6 @@ analyzeWs.close()
 
 function setViewMode(mode: ViewMode) {
   const prevMode = viewMode.value
-  console.log(`[setViewMode] changing from '${prevMode}' to '${mode}'`)
-  console.trace('[setViewMode] call stack')
   viewMode.value = mode
 }
 

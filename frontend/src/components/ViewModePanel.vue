@@ -58,12 +58,10 @@ const dragStartPanelX = ref(0)
 const dragStartPanelY = ref(0)
 
 function isActive(mode: ViewMode) {
-  console.log(`[ViewModePanel] isActive check: ${mode} vs ${viewMode.value}`)
   return viewMode.value === mode
 }
 
 function handleClick(mode: { id: ViewMode; available: boolean }) {
-  console.log(`[ViewModePanel] handleClick: ${mode.id}, available: ${mode.available}`)
   if (mode.available) {
     setViewMode(mode.id)
   }
