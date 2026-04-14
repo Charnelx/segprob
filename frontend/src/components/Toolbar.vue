@@ -11,20 +11,7 @@
         <option value="pipette">Pipette</option>
         <option value="brush">Brush</option>
         <option value="merge">Merge</option>
-      </select>
-    </div>
-
-    <div class="flex items-center gap-2">
-      <span class="text-sm text-gray-600">View:</span>
-      <select
-        :value="viewMode"
-        @change="setViewMode(($event.target as HTMLSelectElement).value as ViewMode)"
-        class="border rounded px-2 py-1 text-sm"
-      >
-<option v-for="mode in availableViewModes" :key="mode" :value="mode">
-        {{ viewModeLabel(mode) }}
-      </option>
-      </select>
+</select>
     </div>
 
     <div class="flex items-center gap-2">
@@ -127,25 +114,14 @@
 import { ref, onMounted, onUnmounted } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useProjectStore } from '@/stores/project'
-import type { ViewMode, EditTool } from '@/types'
+import type { EditTool } from '@/types'
 import ExportModal from '@/components/modals/ExportModal.vue'
 
 const store = useProjectStore()
-const { viewMode, availableViewModes, showSegmentIds, showSimilarityScores, showBboxes, selectedImage, isSegmenting, isAnalyzing, isDirty, undoStack, redoStack, activeTool } = storeToRefs(store)
-const { setViewMode, toggleSegmentIds, toggleSimilarityScores, toggleBboxes, segmentImage, analyzeImage, setActiveTool, undo, redo, saveMask, cancelEdits } = store
+const { showSegmentIds, showSimilarityScores, showBboxes, selectedImage, isSegmenting, isAnalyzing, isDirty, undoStack, redoStack, activeTool } = storeToRefs(store)
+const { toggleSegmentIds, toggleSimilarityScores, toggleBboxes, segmentImage, analyzeImage, setActiveTool, undo, redo, saveMask, cancelEdits } = store
 
 const showExportModal = ref(false)
-
-function viewModeLabel(mode: string): string {
-  const labels: Record<string, string> = {
-    original: 'Original',
-    mask: 'Mask',
-    boundary: 'Boundary',
-    pca: 'PCA',
-    attention: 'ViT Attention Map',
-  }
-  return labels[mode] || mode.charAt(0).toUpperCase() + mode.slice(1)
-}
 
 async function handleSegment() {
   if (!selectedImage.value) return
@@ -165,7 +141,6 @@ async function handleAnalyze() {
   setActiveTool('none')
   try {
     await analyzeImage(selectedImage.value.id)
-    setViewMode('pca')
   } catch (e) {
     console.error('Analysis failed:', e)
   }

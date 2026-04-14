@@ -188,7 +188,7 @@ async function loadProjects() {
 
       // DEBUG: Log mask decoding
       const uniqueVals = new Set(decoded.maskData)
-      console.debug(`[DEBUG loadMaskData] width=${decoded.width}, height=${decoded.height}, numSegments=${decoded.numSegments}, unique_values=[${[...uniqueVals].sort((a,b)=>a-b).join(', ')}]`)
+      console.log(`[DEBUG loadMaskData] width=${decoded.width}, height=${decoded.height}, numSegments=${decoded.numSegments}, unique_values=[${[...uniqueVals].sort((a,b)=>a-b).join(', ')}]`)
 
       return imageData
     } catch (e) {
@@ -217,12 +217,13 @@ async function loadProjects() {
       canvas.toBlob(b => resolve(b!), 'image/png')
     })
     const file = new File([blob], 'mask.png', { type: 'image/png' })
-    await api.saveMask(imageId, file)
+await api.saveMask(imageId, file)
 
- undoStack.value = []
+  undoStack.value = []
   redoStack.value = []
   isDirty.value = false
   activeTool.value = 'none'
+  console.log('[saveMask] setting viewMode to mask')
   viewMode.value = 'mask'
 }
 
@@ -409,14 +410,15 @@ async function loadProjects() {
     return new Promise<{ duration_seconds: number; num_segments: number }>((resolve, reject) => {
       const onComplete = async (msg: any) => {
         if (msg.image_id === imageId) {
-          console.debug(`[DEBUG wsComplete] received num_segments=${msg.num_segments}`)
+          console.log(`[DEBUG wsComplete] received num_segments=${msg.num_segments}`)
           wsClient.off('complete', onComplete)
           wsClient.off('error', onError)
 const idx = images.value.findIndex(i => i.id === imageId)
-      if (idx !== -1) {
-        images.value[idx] = { ...images.value[idx], status: 'completed', has_mask: true, updated_at: new Date().toISOString() }
-          }
-          viewMode.value = 'mask'
+  if (idx !== -1) {
+    images.value[idx] = { ...images.value[idx], status: 'completed', has_mask: true, updated_at: new Date().toISOString() }
+  }
+  console.log('[segmentImage complete] setting viewMode to mask')
+  viewMode.value = 'mask'
           resolve({
             duration_seconds: msg.duration_seconds,
             num_segments: msg.num_segments,
@@ -473,8 +475,9 @@ async function analyzeImage(imageId: string) {
         if (idx !== -1) {
           images.value[idx] = { ...images.value[idx], has_analysis: true }
         }
-        analyzeWs.close()
-        resolve(result)
+analyzeWs.close()
+          setViewMode('pca')
+          resolve(result)
       } else if (msg.type === 'analyze_error') {
         isAnalyzing.value = false
         analyzeWs.close()
@@ -490,8 +493,11 @@ async function analyzeImage(imageId: string) {
 }
 
 function setViewMode(mode: ViewMode) {
-    viewMode.value = mode
-  }
+  const prevMode = viewMode.value
+  console.log(`[setViewMode] changing from '${prevMode}' to '${mode}'`)
+  console.trace('[setViewMode] call stack')
+  viewMode.value = mode
+}
 
   function toggleSegmentIds() {
     showSegmentIds.value = !showSegmentIds.value
